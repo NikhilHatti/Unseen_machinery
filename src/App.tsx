@@ -283,7 +283,7 @@ export default function App() {
   const visibleActiveCount = visibleRequests.filter((r) => r.status === 'in_review').length;
 
   return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900">
+    <div className="flex h-screen overflow-hidden bg-slate-50 text-slate-900 print:h-auto print:overflow-visible">
       <Sidebar
         activeSection={activeSection}
         onSelect={handleNavigate}
@@ -298,15 +298,15 @@ export default function App() {
         onChangeRole={handleChangeRole}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex h-screen min-w-0 flex-1 flex-col overflow-hidden md:pl-[72px] print:h-auto print:overflow-visible print:pl-0">
         {/* Clean 3-Zone Top Bar */}
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-8 print:hidden">
+        <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-6 xl:px-8 print:hidden">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open navigation menu"
-              className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 lg:hidden"
+              className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 md:hidden"
             >
               <Menu className="h-5 w-5" />
             </button>
@@ -335,9 +335,9 @@ export default function App() {
           </button>
         </header>
 
-        {/* Main Viewport */}
+        {/* Main Viewport (Independently Scrollable) */}
         <main
-          className={`mx-auto w-full max-w-[1360px] flex-1 p-4 sm:p-6 lg:p-8 ${
+          className={`w-full max-w-none flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6 lg:px-6 xl:px-8 print:overflow-visible ${
             reportOpen ? 'print:hidden' : ''
           }`}
         >

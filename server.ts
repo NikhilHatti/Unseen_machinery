@@ -1,7 +1,12 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import express, { Request, Response } from 'express';
 import path from 'path';
 import fs from 'fs';
+
+dotenv.config();
+if (!process.env.GEMINI_API_KEY) {
+  dotenv.config({ path: path.resolve(process.cwd(), 'src/.env') });
+}
 import { createServer as createViteServer } from 'vite';
 import { extractRequestWithGemini } from './server/gemini';
 import { buildStatePayload, loadStore, resetStore, saveStore } from './server/store';
