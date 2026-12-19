@@ -1,6 +1,19 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { animate, stagger } from 'animejs';
 import { AlertTriangle, CheckCircle2, Loader2, TrendingDown } from 'lucide-react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import type { ActiveRoleContext, ProcessMetrics } from '../shared/types';
+import { animateEntrance, prefersReducedMotion } from './motion';
 
 interface InsightsViewProps {
   metrics: ProcessMetrics;
@@ -11,6 +24,9 @@ interface InsightsViewProps {
 export function InsightsView({ metrics, activeRole, onApplyFix }: InsightsViewProps) {
   const [simulateFixes, setSimulateFixes] = useState(false);
   const [applyingId, setApplyingId] = useState<string | null>(null);
+  const comparisonChartRef = useRef<HTMLDivElement>(null);
+  const stageChartRef = useRef<HTMLDivElement>(null);
+  const bottleneckCardsRef = useRef<HTMLDivElement>(null);
 
   const handleApply = async (fixId: string) => {
     setApplyingId(fixId);
@@ -29,12 +45,68 @@ export function InsightsView({ metrics, activeRole, onApplyFix }: InsightsViewPr
     6,
     Number((metrics.avgActualHours - projectedReductionHours * 0.45).toFixed(1))
   );
-  const displayCurrentHours = simulateFixes ? simulatedAvgHours : metrics.avgActualHours;
-  const maxStageHours = Math.max(
-    1,
-    ...metrics.stageMetrics.map((s) => Math.max(s.avgHours, s.slaHours))
-  );
-  const maxCompareHours = Math.max(1, metrics.avgBaselineHours, displayCurrentHours);
+  const comparisonData = [
+    { name: 'Legacy Baseline', hours: metrics.avgBaselineHours, fill: '#667085' },
+    {
+      name: 'Current FlowLedger',
+      hours: metrics.avgActualHours,
+      fill: '#2D3A8C',
+    },
+    {
+      name: 'Projected Fixes',
+      hours: simulatedAvgHours,
+      fill: simulateFixes ? '#067647' : '#A6F4C5',
+    },
+  ];
+  const stageData = metrics.stageMetrics.map((row) => ({
+    stage: row.stageTitle,
+    avgHours: row.avgHours,
+    slaHours: row.slaHours,
+  }));
+  const averageSlaHours =
+    metrics.stageMetrics.length > 0
+      ? Number(
+          (
+            metrics.stageMetrics.reduce((sum, row) => sum + row.slaHours, 0) /
+            metrics.stageMetrics.length
+          ).toFixed(1)
+        )
+      : 0;
+
+  useEffect(() => {
+    const cards = bottleneckCardsRef.current?.querySelectorAll('article');
+    if (cards) animateEntrance(cards, { duration: 280 });
+  }, [metrics.bottlenecks]);
+
+  useEffect(() => {
+    if (prefersReducedMotion()) return;
+    const charts = [comparisonChartRef.current, stageChartRef.current].filter(
+      (chart): chart is HTMLDivElement => Boolean(chart)
+    );
+    const bars = charts.flatMap((chart) =>
+      Array.from(chart.querySelectorAll('.recharts-bar-rectangle'))
+    );
+    const reference = stageChartRef.current?.querySelector('.sla-reference');
+    const barAnimation = animate(bars, {
+      scaleX: [0, 1],
+      transformOrigin: 'left center',
+      duration: 380,
+      delay: stagger(35),
+      ease: 'outCubic',
+    });
+    const referenceAnimation = reference
+      ? animate(reference, {
+          opacity: [0, 1],
+          translateX: [-8, 0],
+          duration: 340,
+          ease: 'outCubic',
+        })
+      : null;
+    return () => {
+      barAnimation.revert();
+      referenceAnimation?.revert();
+    };
+  }, [simulateFixes, metrics.stageMetrics]);
 
   return (
     <div className="space-y-6">
@@ -64,48 +136,49 @@ export function InsightsView({ metrics, activeRole, onApplyFix }: InsightsViewPr
           </button>
         </div>
 
-        <div className="mt-6 space-y-4">
-          <div>
-            <div className="mb-1.5 flex items-baseline justify-between text-xs">
-              <span className="font-medium text-slate-700">Legacy Manual Email Chain</span>
-              <span className="font-mono font-semibold tabular-nums text-slate-900">
-                {metrics.avgBaselineHours}h avg ({(metrics.avgBaselineHours / 24).toFixed(1)} days)
-              </span>
-            </div>
-            <div className="h-7 w-full overflow-hidden rounded-lg bg-slate-100">
-              <div
-                className="flex h-full items-center justify-end bg-slate-400 px-3 font-mono text-[11px] font-semibold text-white transition-all duration-300"
-                style={{ width: `${(metrics.avgBaselineHours / maxCompareHours) * 100}%` }}
+        <div ref={comparisonChartRef} className="mt-5 h-56 w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart
+              data={comparisonData}
+              layout="vertical"
+              margin={{ top: 4, right: 18, bottom: 4, left: 8 }}
+            >
+              <CartesianGrid horizontal={false} stroke="#e2e8f0" />
+              <XAxis
+                type="number"
+                axisLine={false}
+                tickLine={false}
+                tick={{ fill: '#64748b', fontSize: 11 }}
+                unit="h"
+              />
+              <YAxis
+                type="category"
+                dataKey="name"
+                axisLine={false}
+                tickLine={false}
+                width={126}
+                tick={{ fill: '#334155', fontSize: 11 }}
+              />
+              <Tooltip
+                cursor={{ fill: '#f8fafc' }}
+                formatter={(value) => [`${Number(value)}h`, 'Cycle time']}
+                contentStyle={{
+                  borderRadius: 8,
+                  borderColor: '#e2e8f0',
+                  fontSize: 12,
+                }}
+              />
+              <Bar
+                dataKey="hours"
+                radius={[0, 5, 5, 0]}
+                isAnimationActive={!prefersReducedMotion()}
               >
-                Baseline
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <div className="mb-1.5 flex items-baseline justify-between text-xs">
-              <span className="font-medium text-slate-900">
-                {simulateFixes
-                  ? 'FlowLedger + Suggested Bottleneck Fixes'
-                  : 'Current FlowLedger Autonomous Workflow'}
-              </span>
-              <span className="font-mono font-semibold tabular-nums text-blue-700">
-                {displayCurrentHours}h avg ({(displayCurrentHours / 24).toFixed(1)} days)
-              </span>
-            </div>
-            <div className="h-7 w-full overflow-hidden rounded-lg bg-slate-100">
-              <div
-                className={`flex h-full items-center justify-end px-3 font-mono text-[11px] font-semibold text-white transition-all duration-300 ${
-                  simulateFixes ? 'bg-emerald-700' : 'bg-blue-700'
-                }`}
-                style={{ width: `${Math.max(12, (displayCurrentHours / maxCompareHours) * 100)}%` }}
-              >
-                {simulateFixes
-                  ? `${Math.round(((metrics.avgBaselineHours - displayCurrentHours) / metrics.avgBaselineHours) * 100)}% faster`
-                  : `${metrics.timeSavedPercent}% faster`}
-              </div>
-            </div>
-          </div>
+                {comparisonData.map((entry) => (
+                  <Cell key={entry.name} fill={entry.fill} />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
         </div>
       </section>
 
@@ -124,7 +197,7 @@ export function InsightsView({ metrics, activeRole, onApplyFix }: InsightsViewPr
             <span>No workflow stages are currently exceeding their SLA threshold.</span>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+          <div ref={bottleneckCardsRef} className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             {metrics.bottlenecks.map((b) => (
               <article
                 key={b.stageTitle}
@@ -197,50 +270,78 @@ export function InsightsView({ metrics, activeRole, onApplyFix }: InsightsViewPr
           </p>
         </div>
 
-        <div className="divide-y divide-slate-100">
-          {metrics.stageMetrics.map((row) => {
-            const widthPct = Math.max(2, (row.avgHours / maxStageHours) * 100);
-            const slaMarkerPct = Math.min(100, (row.slaHours / maxStageHours) * 100);
-            return (
-              <div key={row.stageTitle} className="px-5 py-4">
-                <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
-                  <div>
-                    <span className="font-semibold text-slate-900">{row.stageTitle}</span>
-                    <span className="mx-1.5 text-slate-400">·</span>
-                    <span className="text-slate-500">{row.department}</span>
-                    {row.isBottleneck && (
-                      <>
-                        <span className="mx-1.5 text-slate-400">·</span>
-                        <span className="font-semibold text-red-700">Bottleneck</span>
-                      </>
-                    )}
-                  </div>
-                  <div className="font-mono tabular-nums text-slate-700">
-                    {row.avgHours}h avg <span className="text-slate-400">/ {row.slaHours}h SLA</span>
-                  </div>
-                </div>
-
-                <div className="relative mt-2.5 h-3 w-full rounded-full bg-slate-100">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${
-                      row.isBottleneck ? 'bg-red-600' : 'bg-blue-700'
-                    }`}
-                    style={{ width: `${widthPct}%` }}
-                  />
-                  <div
-                    title={`SLA Target: ${row.slaHours}h`}
-                    className="absolute -inset-y-0.5 w-1 -translate-x-1/2 rounded-sm bg-slate-900 ring-2 ring-white"
-                    style={{ left: `${slaMarkerPct}%` }}
-                  />
-                </div>
-
-                <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
-                  <span>{row.requestCount} execution(s) recorded</span>
-                  <span>{row.escalationCount} backup escalation(s)</span>
-                </div>
+        <div ref={stageChartRef} className="p-5">
+          <div className="h-72 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={stageData}
+                layout="vertical"
+                margin={{ top: 4, right: 20, bottom: 4, left: 8 }}
+              >
+                <CartesianGrid horizontal={false} stroke="#e2e8f0" />
+                <XAxis
+                  type="number"
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fill: '#64748b', fontSize: 11 }}
+                  unit="h"
+                />
+                <YAxis
+                  type="category"
+                  dataKey="stage"
+                  axisLine={false}
+                  tickLine={false}
+                  width={132}
+                  tick={{ fill: '#334155', fontSize: 11 }}
+                />
+                <Tooltip
+                  cursor={{ fill: '#f8fafc' }}
+                  formatter={(value) => [`${Number(value)}h`, '']}
+                  contentStyle={{
+                    borderRadius: 8,
+                    borderColor: '#e2e8f0',
+                    fontSize: 12,
+                  }}
+                />
+                <Bar
+                  dataKey="avgHours"
+                  name="Stage Dwell"
+                  fill="#2D3A8C"
+                  radius={[0, 5, 5, 0]}
+                  isAnimationActive={!prefersReducedMotion()}
+                />
+                <Bar
+                  dataKey="slaHours"
+                  name="SLA Target"
+                  fill="#D9E1EA"
+                  radius={[0, 5, 5, 0]}
+                  isAnimationActive={!prefersReducedMotion()}
+                />
+                <ReferenceLine
+                  x={averageSlaHours}
+                  className="sla-reference"
+                  stroke="#101828"
+                  strokeDasharray="4 4"
+                  label={{
+                    value: `Avg SLA ${averageSlaHours}h`,
+                    position: 'insideTopRight',
+                    fill: '#475569',
+                    fontSize: 11,
+                  }}
+                />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="mt-3 grid grid-cols-1 gap-2 text-[11px] text-slate-500 sm:grid-cols-2">
+            {metrics.stageMetrics.map((row) => (
+              <div key={row.stageTitle} className="flex items-center justify-between gap-2">
+                <span>{row.stageTitle}</span>
+                <span className="font-mono tabular-nums">
+                  {row.requestCount} execution(s) · {row.escalationCount} backup
+                </span>
               </div>
-            );
-          })}
+            ))}
+          </div>
         </div>
       </section>
     </div>

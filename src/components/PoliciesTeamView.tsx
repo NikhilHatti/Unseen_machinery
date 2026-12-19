@@ -1,4 +1,15 @@
 import { useState } from 'react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import type {
   ActiveRoleContext,
   ApproverProfile,
@@ -8,6 +19,7 @@ import type {
 } from '../shared/types';
 import { formatInr } from '../shared/workflowEngine';
 import { CATEGORY_LABELS } from './formatters';
+import { prefersReducedMotion } from './motion';
 
 interface PoliciesTeamViewProps {
   policies: PolicyRule[];
@@ -39,6 +51,22 @@ export function PoliciesTeamView({
   const [savingPolicyId, setSavingPolicyId] = useState<string | null>(null);
 
   const canEditPolicies = activeRole.mode === 'admin_auditor';
+  const thresholdPolicy = policies.find((policy) => policy.id === editingPolicyId);
+  const inspectedThreshold =
+    thresholdPolicy?.editableThreshold && draftThreshold
+      ? Number(draftThreshold)
+      : null;
+  const budgetChartData = budgets.map((budget) => ({
+    department: budget.department,
+    spent: budget.spentInr,
+    reserved: budget.reservedInr,
+    remaining: Math.max(0, budget.quarterlyCapInr - budget.spentInr - budget.reservedInr),
+  }));
+  const budgetChartMax = Math.max(
+    1,
+    ...budgets.map((budget) => budget.quarterlyCapInr),
+    inspectedThreshold ?? 0
+  );
 
   const handleToggle = async (approver: ApproverProfile) => {
     setBusyId(approver.id);
@@ -291,34 +319,92 @@ export function PoliciesTeamView({
           <div className="border-b border-slate-200 px-5 py-4">
             <h2 className="text-base font-semibold text-slate-900">Department Budget Headroom</h2>
           </div>
-          <div className="divide-y divide-slate-100">
-            {budgets.map((b) => {
-              const used = b.spentInr + b.reservedInr;
-              const pct = Math.min(100, Math.round((used / b.quarterlyCapInr) * 100));
-              const remaining = Math.max(0, b.quarterlyCapInr - used);
-              return (
-                <div key={b.department} className="px-5 py-3.5 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-900">{b.department}</span>
-                    <span className="font-mono tabular-nums text-slate-700">
-                      {formatInr(remaining)} left / {formatInr(b.quarterlyCapInr)}
-                    </span>
-                  </div>
-                  <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                    <div
-                      className={`h-full rounded-full ${
-                        pct >= 85 ? 'bg-red-600' : pct >= 70 ? 'bg-amber-600' : 'bg-blue-700'
-                      }`}
-                      style={{ width: `${pct}%` }}
+          <div className="p-5">
+            <div className="h-72 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={budgetChartData}
+                  layout="vertical"
+                  margin={{ top: 4, right: 20, bottom: 4, left: 8 }}
+                >
+                  <CartesianGrid horizontal={false} stroke="#e2e8f0" />
+                  <XAxis
+                    type="number"
+                    domain={[0, budgetChartMax]}
+                    axisLine={false}
+                    tickLine={false}
+                    tickFormatter={(value) => `₹${Math.round(Number(value) / 1000)}k`}
+                    tick={{ fill: '#64748b', fontSize: 10 }}
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="department"
+                    axisLine={false}
+                    tickLine={false}
+                    width={94}
+                    tick={{ fill: '#334155', fontSize: 11 }}
+                  />
+                  <Tooltip
+                    cursor={{ fill: '#f8fafc' }}
+                    formatter={(value) => [formatInr(Number(value)), '']}
+                    contentStyle={{
+                      borderRadius: 8,
+                      borderColor: '#e2e8f0',
+                      fontSize: 12,
+                    }}
+                  />
+                  <Legend
+                    iconType="circle"
+                    iconSize={8}
+                    wrapperStyle={{ fontSize: 11, paddingTop: 8 }}
+                  />
+                  <Bar
+                    dataKey="spent"
+                    name="Spent"
+                    stackId="budget"
+                    fill="#2D3A8C"
+                    isAnimationActive={!prefersReducedMotion()}
+                  />
+                  <Bar
+                    dataKey="reserved"
+                    name="Reserved"
+                    stackId="budget"
+                    fill="#B54708"
+                    isAnimationActive={!prefersReducedMotion()}
+                  />
+                  <Bar
+                    dataKey="remaining"
+                    name="Remaining"
+                    stackId="budget"
+                    fill="#D9E1EA"
+                    radius={[0, 5, 5, 0]}
+                    isAnimationActive={!prefersReducedMotion()}
+                  />
+                  {inspectedThreshold && (
+                    <ReferenceLine
+                      x={inspectedThreshold}
+                      stroke="#101828"
+                      strokeDasharray="4 4"
+                      label={{
+                        value: `Threshold ${formatInr(inspectedThreshold)}`,
+                        position: 'insideTopRight',
+                        fill: '#475569',
+                        fontSize: 10,
+                      }}
                     />
-                  </div>
-                  <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500 font-mono tabular-nums">
-                    <span>Spent {formatInr(b.spentInr)} · Reserved {formatInr(b.reservedInr)}</span>
-                    <span>{pct}% allocated</span>
-                  </div>
-                </div>
-              );
-            })}
+                  )}
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500">
+              {budgets.map((budget) => (
+                <span key={budget.department} className="font-mono tabular-nums">
+                  {budget.department}: {formatInr(
+                    Math.max(0, budget.quarterlyCapInr - budget.spentInr - budget.reservedInr)
+                  )} left
+                </span>
+              ))}
+            </div>
           </div>
         </section>
 

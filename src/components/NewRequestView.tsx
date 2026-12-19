@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -31,6 +31,7 @@ import {
 } from '../shared/workflowEngine';
 import { CATEGORY_LABELS, POLICY_OUTCOME_META, PRIORITY_META } from './formatters';
 import { WorkflowDiagram } from './WorkflowDiagram';
+import { animateEntrance } from './motion';
 
 interface NewRequestViewProps {
   policies: PolicyRule[];
@@ -53,11 +54,17 @@ export function NewRequestView({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const policyRowsRef = useRef<HTMLTableSectionElement>(null);
   const [extractionMethod, setExtractionMethod] = useState<'gemini_ai' | 'rule_based' | null>(null);
   const [details, setDetails] = useState<ExtractedRequestDetails | null>(null);
   const [completeness, setCompleteness] = useState<CompletenessReport | null>(null);
   const [policyReport, setPolicyReport] = useState<PolicyEvaluationItem[]>([]);
   const [previewSteps, setPreviewSteps] = useState<WorkflowStep[]>([]);
+
+  useEffect(() => {
+    const rows = policyRowsRef.current?.querySelectorAll('tr');
+    if (rows) animateEntrance(rows, { duration: 280 });
+  }, [policyReport]);
   const [isFastTracked, setIsFastTracked] = useState(false);
 
   // Re-evaluate completeness, policies, and workflow steps live whenever the user edits extracted fields
@@ -571,7 +578,7 @@ export function NewRequestView({
                         <th className="px-5 py-2.5 font-medium">Why & Triggered Action</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody ref={policyRowsRef} className="divide-y divide-slate-100">
                       {policyReport.map((item) => {
                         const outcomeMeta = POLICY_OUTCOME_META[item.outcome];
                         return (

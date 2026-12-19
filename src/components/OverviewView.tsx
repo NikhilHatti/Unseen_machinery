@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowRight, CheckCircle2, Clock } from 'lucide-react';
 import type { AppStatePayload, WorkflowRequest } from '../shared/types';
 import { formatInr } from '../shared/workflowEngine';
@@ -8,6 +9,7 @@ import {
   WORKFLOW_STATUS_META,
 } from './formatters';
 import type { NavSection } from './Sidebar';
+import { animateCount, animateDelta, animateEntrance } from './motion';
 
 interface OverviewViewProps {
   data: AppStatePayload;
@@ -15,11 +17,55 @@ interface OverviewViewProps {
   onNavigate: (section: NavSection) => void;
 }
 
+function CountUp({ value, decimals = 0 }: { value: number; decimals?: number }) {
+  const [display, setDisplay] = useState(value);
+  const stateRef = useRef({ value });
+
+  useEffect(() => {
+    const previous = stateRef.current.value;
+    animateCount(stateRef.current, previous, value, setDisplay);
+  }, [value]);
+
+  return <>{decimals > 0 ? display.toFixed(decimals) : Math.round(display).toLocaleString('en-IN')}</>;
+}
+
 export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewProps) {
   const { metrics, requests, auditLogs, notifications } = data;
   const topBottleneck = metrics.bottlenecks[0];
   const queuePreview = requests.slice(0, 5);
   const recentAudit = auditLogs.slice(0, 6);
+  const queueBodyRef = useRef<HTMLTableSectionElement>(null);
+  const deltaRef = useRef<HTMLSpanElement>(null);
+  const previousApprovedRef = useRef(metrics.approvedCount);
+  const previousFixCountRef = useRef(data.appliedFixIds.length);
+  const [deltaText, setDeltaText] = useState<string | null>(null);
+
+  useEffect(() => {
+    const rows = queueBodyRef.current?.querySelectorAll('tr');
+    if (rows) animateEntrance(rows, { duration: 320 });
+  }, [requests]);
+
+  useEffect(() => {
+    if (metrics.approvedCount > previousApprovedRef.current) {
+      setDeltaText(`+${metrics.approvedCount - previousApprovedRef.current} approved`);
+    } else if (data.appliedFixIds.length > previousFixCountRef.current) {
+      setDeltaText('Fix applied');
+    }
+    previousApprovedRef.current = metrics.approvedCount;
+    previousFixCountRef.current = data.appliedFixIds.length;
+  }, [metrics.approvedCount, data.appliedFixIds.length]);
+
+  useEffect(() => {
+    if (!deltaText) return;
+    const frame = window.requestAnimationFrame(() => {
+      if (deltaRef.current) animateDelta(deltaRef.current);
+    });
+    const timeout = window.setTimeout(() => setDeltaText(null), 900);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timeout);
+    };
+  }, [deltaText]);
 
   return (
     <div className="space-y-6">
@@ -29,7 +75,7 @@ export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewPr
           <div className="text-xs font-medium text-slate-500">Approval Time Saved</div>
           <div className="mt-2 flex items-baseline gap-2.5">
             <span className="font-mono text-2xl font-semibold tabular-nums text-slate-900">
-              {metrics.timeSavedPercent}%
+              <CountUp value={metrics.timeSavedPercent} />%
             </span>
             <span className="font-mono text-xs tabular-nums text-emerald-700">
               {metrics.totalHoursSaved.toLocaleString('en-IN')}h saved
@@ -44,7 +90,7 @@ export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewPr
           <div className="text-xs font-medium text-slate-500">Active Workflows</div>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="font-mono text-2xl font-semibold tabular-nums text-slate-900">
-              {metrics.activeCount}
+              <CountUp value={metrics.activeCount} />
             </span>
             <span className="text-xs text-slate-500 tabular-nums">
               / {metrics.totalRequests} total
@@ -59,7 +105,7 @@ export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewPr
           <div className="text-xs font-medium text-slate-500">Avg Clarification Loops</div>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="font-mono text-2xl font-semibold tabular-nums text-slate-900">
-              {metrics.avgLoopsPerRequest}
+              <CountUp value={metrics.avgLoopsPerRequest} decimals={1} />
             </span>
             <span className="text-xs text-emerald-700">Target ≤ 1.0</span>
           </div>
@@ -76,7 +122,7 @@ export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewPr
                 metrics.bottlenecks.length > 0 ? 'text-red-700' : 'text-emerald-700'
               }`}
             >
-              {metrics.bottlenecks.length}
+              <CountUp value={metrics.bottlenecks.length} />
             </span>
             <span className="text-xs text-slate-500 tabular-nums">
               {metrics.acknowledgementCount} notices sent
@@ -88,6 +134,15 @@ export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewPr
               : 'All stages operating within SLA'}
           </div>
         </div>
+        {deltaText && (
+          <span
+            ref={deltaRef}
+            role="status"
+            className="pointer-events-none fixed bottom-5 right-5 z-50 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white shadow-lg"
+          >
+            {deltaText}
+          </span>
+        )}
       </section>
 
       {/* Primary Bottleneck Callout */}
@@ -152,7 +207,7 @@ export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewPr
                   <th className="px-5 py-3 text-right">Amount</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody ref={queueBodyRef} className="divide-y divide-slate-100">
                 {queuePreview.map((wf) => {
                   const waitingStep = wf.steps.find(
                     (s) => s.status === 'waiting_human' || s.status === 'info_requested'
@@ -162,8 +217,16 @@ export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewPr
                   return (
                     <tr
                       key={wf.id}
+                      role="button"
+                      tabIndex={0}
                       className="cursor-pointer transition-colors hover:bg-slate-50"
                       onClick={() => onOpenRequest(wf)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          onOpenRequest(wf);
+                        }
+                      }}
                     >
                       <td className="px-5 py-3.5">
                         <div className="font-medium text-slate-900 line-clamp-1">
