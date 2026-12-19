@@ -1,0 +1,6 @@
+{
+  "name": "FlowLedger",
+  "description": "AI-powered autonomous business workflow platform with policy explainability, completeness checks, backup approver routing, human authorization gates, live execution tracking, audit logs, and bottleneck analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
