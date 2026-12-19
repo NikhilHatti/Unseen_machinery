@@ -3,6 +3,8 @@ import { Menu, Plus, Shield } from 'lucide-react';
 import type {
   ActiveRoleContext,
   AppStatePayload,
+  PolicyThresholds,
+  VendorRecord,
   WorkflowActionType,
   WorkflowRequest,
 } from './shared/types';
@@ -16,6 +18,7 @@ import { AuditLogsView } from './components/AuditLogsView';
 import { PoliciesTeamView } from './components/PoliciesTeamView';
 import { InsightsView } from './components/InsightsView';
 import { ComplianceReportModal } from './components/ComplianceReportModal';
+import { LanguageProvider } from './i18n';
 
 const SECTION_TITLES: Record<NavSection, string> = {
   overview: 'Overview',
@@ -44,7 +47,7 @@ const REQUESTOR_ROLE: ActiveRoleContext = {
   roleTitle: 'HR Requestor',
 };
 
-export default function App() {
+function AppContent() {
   const [state, setState] = useState<AppStatePayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -71,6 +74,7 @@ export default function App() {
       if (!res.ok) {
         throw new Error('Failed to load workspace state.');
       }
+
       const data = (await res.json()) as AppStatePayload;
       setState(data);
     } catch (err) {
@@ -252,6 +256,59 @@ export default function App() {
     }
     setState(payload.state as AppStatePayload);
     showToast(payload.summary || 'Policy optimization applied.');
+  };
+
+  const handleCommitThresholds = async (thresholds: PolicyThresholds) => {
+    const res = await fetch('/api/policies/commit-simulation', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ thresholds, actorName: activeRole.actorName }),
+    });
+    const payload = await res.json();
+    if (!res.ok) throw new Error(payload.error || 'Could not commit thresholds.');
+    setState(payload.state as AppStatePayload);
+    showToast('Policy thresholds committed and logged in audit trail.');
+  };
+
+  const handleAddVendor = async (
+    vendor: Pick<VendorRecord, 'name' | 'category' | 'riskTier' | 'contractRef'>
+  ) => {
+    const res = await fetch('/api/vendors', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(vendor),
+    });
+    const payload = await res.json();
+    if (!res.ok) throw new Error(payload.error || 'Could not add vendor.');
+    setState(payload.state as AppStatePayload);
+    showToast(`${vendor.name} added to the approved vendor registry.`);
+  };
+
+  const handleUpdateVendor = async (
+    vendorId: string,
+    updates: { riskTier?: VendorRecord['riskTier']; approved?: boolean }
+  ) => {
+    const res = await fetch(`/api/vendors/${encodeURIComponent(vendorId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updates),
+    });
+    const payload = await res.json();
+    if (!res.ok) throw new Error(payload.error || 'Could not update vendor.');
+    setState(payload.state as AppStatePayload);
+    showToast('Vendor registry updated; POL-VND-04 routing refreshed.');
+  };
+
+  const handleTogglePrivacy = async (enabled: boolean) => {
+    const res = await fetch('/api/privacy/redaction', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    });
+    const payload = await res.json();
+    if (!res.ok) throw new Error(payload.error || 'Could not update privacy rule.');
+    setState(payload.state as AppStatePayload);
+    showToast(enabled ? 'Auto-redaction enabled.' : 'Auto-redaction disabled.');
   };
 
   const handleResetDemo = async () => {
@@ -450,15 +507,25 @@ export default function App() {
               approvers={state.approvers}
               budgets={state.budgets}
               vendors={state.vendors}
+              autoRedactContact={state.autoRedactContact}
               activeRole={activeRole}
               onToggleAvailability={handleToggleAvailability}
               onUpdatePolicy={handleUpdatePolicy}
+              onAddVendor={handleAddVendor}
+              onUpdateVendor={handleUpdateVendor}
+              onTogglePrivacy={handleTogglePrivacy}
             />
           ) : (
             <InsightsView
               metrics={state.metrics}
+              requests={state.requests}
+              policies={state.policies}
+              budgets={state.budgets}
+              vendors={state.vendors}
+              approvers={state.approvers}
               activeRole={activeRole}
               onApplyFix={handleApplyBottleneckFix}
+              onCommitThresholds={handleCommitThresholds}
             />
           )}
         </main>
@@ -473,5 +540,13 @@ export default function App() {
         />
       )}
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <LanguageProvider>
+      <AppContent />
+    </LanguageProvider>
   );
 }

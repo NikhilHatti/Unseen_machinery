@@ -8,8 +8,10 @@ import {
   Loader2,
   Lock,
   Mail,
+  Pause,
   Play,
   Printer,
+  RotateCcw,
   TimerOff,
   UserCheck,
   Users,
@@ -37,6 +39,7 @@ import {
 } from './formatters';
 import { WorkflowDiagram } from './WorkflowDiagram';
 import HoldButton from './kokonutui/hold-button';
+import { useI18n } from '../i18n';
 
 interface WorkflowDetailViewProps {
   request: WorkflowRequest;
@@ -59,13 +62,17 @@ export function WorkflowDetailView({
   onAction,
   onPrintReport,
 }: WorkflowDetailViewProps) {
-  const activeStep = request.steps.find(
+  const { workflowStatus, stepStatus } = useI18n();
+  const waitingSteps = request.steps.filter(
     (s) => s.status === 'waiting_human' || s.status === 'info_requested'
   );
+  const activeStep =
+    waitingSteps.find((step) => canActOnStep(step, activeRole)) ?? waitingSteps[0];
   const [note, setNote] = useState('');
   const [busyAction, setBusyAction] = useState<WorkflowActionType | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isTracePlaying, setIsTracePlaying] = useState(false);
+  const [isTracePaused, setIsTracePaused] = useState(false);
   const traceRef = useRef<HTMLDivElement>(null);
   const timelineRef = useRef<ReturnType<typeof gsap.timeline> | null>(null);
 
@@ -103,9 +110,13 @@ export function WorkflowDetailView({
     setIsTracePlaying(true);
     const timeline = gsap.timeline({
       defaults: { duration: 0.42, ease: 'power2.out' },
-      onComplete: () => setIsTracePlaying(false),
+      onComplete: () => {
+        setIsTracePlaying(false);
+        setIsTracePaused(false);
+      },
     });
     timelineRef.current = timeline;
+    timeline.timeScale(0.78);
     const highlight = (target: Element | null) => {
       if (!target) return;
       timeline
@@ -166,6 +177,34 @@ export function WorkflowDetailView({
     highlight(root.querySelector('[data-trace-phase="dispatch"]'));
   };
 
+  const toggleTracePause = () => {
+    const timeline = timelineRef.current;
+    if (!timeline) return;
+    if (timeline.paused()) {
+      timeline.resume();
+      setIsTracePaused(false);
+    } else {
+      timeline.pause();
+      setIsTracePaused(true);
+    }
+  };
+
+  const resetTrace = () => {
+    const root = traceRef.current;
+    timelineRef.current?.kill();
+    timelineRef.current = null;
+    if (root) {
+      gsap.set(
+        root.querySelectorAll(
+          '[data-trace-phase], [data-trace-step], [data-policy-id], [data-trace-backup]'
+        ),
+        { clearProps: 'backgroundColor,boxShadow' }
+      );
+    }
+    setIsTracePlaying(false);
+    setIsTracePaused(false);
+  };
+
   const handleRun = async (action: WorkflowActionType) => {
     setError(null);
     if ((action === 'request_info' || action === 'reject') && !note.trim()) {
@@ -219,6 +258,26 @@ export function WorkflowDetailView({
             <Play className="h-3.5 w-3.5" />
             <span>{isTracePlaying ? 'Tracing...' : 'Play Live Trace'}</span>
           </button>
+          {isTracePlaying && (
+            <button
+              type="button"
+              onClick={toggleTracePause}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Pause className="h-3.5 w-3.5" />
+              <span>{isTracePaused ? 'Resume' : 'Pause'}</span>
+            </button>
+          )}
+          {timelineRef.current && (
+            <button
+              type="button"
+              onClick={resetTrace}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Reset</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onPrintReport}
@@ -242,7 +301,7 @@ export function WorkflowDetailView({
               <span aria-hidden="true">·</span>
               <span className={priorityMeta.colorClass}>{priorityMeta.label} Priority</span>
               <span aria-hidden="true">·</span>
-              <span className={statusMeta.colorClass}>{statusMeta.label}</span>
+              <span className={statusMeta.colorClass}>{workflowStatus(request.status)}</span>
               <span aria-hidden="true">·</span>
               <span>{CATEGORY_LABELS[request.extracted.category]}</span>
             </div>
@@ -538,7 +597,7 @@ export function WorkflowDetailView({
                           )}
                           <span>{step.title}</span>
                         </div>
-                        <span className={`text-xs ${sMeta.colorClass}`}>{sMeta.label}</span>
+                        <span className={`text-xs ${sMeta.colorClass}`}>{stepStatus(step.status)}</span>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600">

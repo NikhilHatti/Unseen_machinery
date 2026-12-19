@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 
 import type { ActiveRoleContext } from '../shared/types';
+import { useI18n } from '../i18n';
 
 export type NavSection =
   | 'overview'
@@ -46,18 +47,19 @@ export function Sidebar({
   activeRole,
   onChangeRole,
 }: SidebarProps) {
+  const { language, setLanguage, t } = useI18n();
   const navItems: Array<{
     id: NavSection;
     label: string;
     icon: typeof LayoutDashboard;
     count?: number;
   }> = [
-    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'new_request', label: 'New Request', icon: FilePlus2 },
-    { id: 'workflows', label: 'Workflows', icon: GitBranch, count: activeCount },
-    { id: 'audit_logs', label: 'Audit Logs', icon: History },
-    { id: 'policies', label: 'Policies & Team', icon: ShieldCheck },
-    { id: 'insights', label: 'Insights', icon: BarChart3, count: bottleneckCount > 0 ? bottleneckCount : undefined },
+    { id: 'overview', label: t('nav.overview'), icon: LayoutDashboard },
+    { id: 'new_request', label: t('nav.new_request'), icon: FilePlus2 },
+    { id: 'workflows', label: t('nav.workflows'), icon: GitBranch, count: activeCount },
+    { id: 'audit_logs', label: t('nav.audit_logs'), icon: History },
+    { id: 'policies', label: t('nav.policies'), icon: ShieldCheck },
+    { id: 'insights', label: t('nav.insights'), icon: BarChart3, count: bottleneckCount > 0 ? bottleneckCount : undefined },
   ];
 
   const handleNav = (id: NavSection) => {
@@ -137,7 +139,7 @@ export function Sidebar({
               htmlFor="active-role-select"
               className="mb-1 block text-[11px] font-semibold text-slate-600"
             >
-              Active Role
+              {t('role.active')}
             </label>
             <select
               id="active-role-select"
@@ -153,10 +155,10 @@ export function Sidebar({
             </select>
             <p className="mt-1 text-[11px] leading-snug text-slate-500">
               {activeRole.mode === 'admin_auditor'
-                ? 'Full visibility across all requests & rules.'
+                ? t('role.admin')
                 : activeRole.mode === 'requestor'
-                  ? 'Scoped to requests submitted by you.'
-                  : 'Scoped to requests routed to your queue.'}
+                  ? t('role.requestor')
+                  : t('role.approver')}
             </p>
           </div>
           <button
@@ -166,8 +168,29 @@ export function Sidebar({
             className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            <span>{isResetting ? 'Resetting...' : 'Reset Demo Data'}</span>
+            <span>{isResetting ? t('role.resetting') : t('role.reset')}</span>
           </button>
+          <div className="grid grid-cols-3 gap-1" aria-label="Language switcher">
+            {([
+              ['en', 'EN'],
+              ['kn', 'ಕನ್ನಡ'],
+              ['hi', 'हिंदी'],
+            ] as const).map(([code, label]) => (
+              <button
+                key={code}
+                type="button"
+                onClick={() => setLanguage(code)}
+                aria-pressed={language === code}
+                className={`rounded-md px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                  language === code
+                    ? 'bg-blue-700 text-white'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </aside>
     </>

@@ -12,6 +12,7 @@ import {
 import type { WorkflowStep } from '../shared/types';
 import { STEP_STATUS_META } from './formatters';
 import { prefersReducedMotion } from './motion';
+import { useI18n } from '../i18n';
 
 interface WorkflowDiagramProps {
   steps: WorkflowStep[];
@@ -98,7 +99,72 @@ function BackupConnector({ active }: { active: boolean }) {
   );
 }
 
+function ParallelApprovalTrack({
+  steps,
+  selectedStepId,
+  onSelect,
+  getNodeBorderClass,
+}: {
+  steps: WorkflowStep[];
+  selectedStepId: string | null;
+  onSelect: (id: string) => void;
+  getNodeBorderClass: (step: WorkflowStep, selected: boolean) => string;
+}) {
+  const { stepStatus } = useI18n();
+  const savedHours =
+    steps.find((step) => step.parallelCriticalPathHoursSaved)?.parallelCriticalPathHoursSaved ??
+    0;
+  return (
+    <div className="flex shrink-0 items-center gap-2">
+      <div className="flex w-72 flex-col gap-2 rounded-lg border border-blue-200 bg-blue-50/50 p-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] font-semibold uppercase tracking-wide text-blue-700">
+            Parallel fork
+          </span>
+          <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">
+            {savedHours}h saved via parallel routing
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          {steps.map((step) => {
+            const selected = selectedStepId === step.id;
+            const statusMeta = STEP_STATUS_META[step.status];
+            return (
+              <button
+                key={step.id}
+                type="button"
+                onClick={() => onSelect(step.id)}
+                aria-pressed={selected}
+                className={`rounded-lg border p-2 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 ${getNodeBorderClass(
+                  step,
+                  selected
+                )}`}
+              >
+                <div className="text-[10px] font-semibold text-slate-500">
+                  {step.parallelBranch === 'security' ? 'Security track' : 'Finance track'}
+                </div>
+                <div className="mt-1 text-xs font-semibold text-slate-900">{step.title}</div>
+                <div className="mt-1 text-[10px] text-slate-600">
+                  {step.activeApproverName} · {stepStatus(step.status)}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex items-center justify-between border-t border-blue-100 pt-2 text-[10px] text-slate-600">
+          <span>Join · all required gates</span>
+          <span className={steps.every((step) => step.status === 'completed') ? 'text-emerald-700' : 'text-blue-700'}>
+            {steps.every((step) => step.status === 'completed') ? 'Ready for PO' : 'Waiting for both'}
+          </span>
+        </div>
+      </div>
+      <FlowConnector active={steps.some((step) => step.status === 'waiting_human')} />
+    </div>
+  );
+}
+
 export function WorkflowDiagram({ steps, requestorName, compact = false }: WorkflowDiagramProps) {
+  const { stepStatus } = useI18n();
   const defaultSelectedId =
     steps.find((s) => s.status === 'waiting_human' || s.status === 'info_requested')?.id ??
     steps[0]?.id ??
@@ -113,6 +179,8 @@ export function WorkflowDiagram({ steps, requestorName, compact = false }: Workf
   }, [steps, selectedStepId, defaultSelectedId]);
 
   const selectedStep = steps.find((s) => s.id === selectedStepId) ?? steps[0];
+  const parallelSteps = steps.filter((step) => Boolean(step.parallelGroupId));
+  const firstParallelIndex = steps.findIndex((step) => Boolean(step.parallelGroupId));
 
   if (steps.length === 0) return null;
 
@@ -174,6 +242,18 @@ export function WorkflowDiagram({ steps, requestorName, compact = false }: Workf
 
           {/* Workflow Stage Nodes */}
           {steps.map((step, idx) => {
+            if (step.parallelGroupId) {
+              if (idx !== firstParallelIndex) return null;
+              return (
+                <ParallelApprovalTrack
+                  key={step.parallelGroupId}
+                  steps={parallelSteps}
+                  selectedStepId={selectedStepId}
+                  onSelect={setSelectedStepId}
+                  getNodeBorderClass={getNodeBorderClass}
+                />
+              );
+            }
             const isSelected = selectedStep?.id === step.id;
             const statusMeta = STEP_STATUS_META[step.status];
             const isOverSla = step.slaHours > 0 && step.actualHoursSpent > step.slaHours;
@@ -208,7 +288,7 @@ export function WorkflowDiagram({ steps, requestorName, compact = false }: Workf
                             ? 'Waiting'
                             : step.status === 'info_requested'
                               ? 'Info Needed'
-                              : statusMeta.label}
+                              : stepStatus(step.status)}
                       </span>
                     </div>
 
@@ -298,7 +378,7 @@ export function WorkflowDiagram({ steps, requestorName, compact = false }: Workf
                 </span>
                 <span className="font-semibold text-slate-900">{selectedStep.title}</span>
                 <span className={STEP_STATUS_META[selectedStep.status].colorClass}>
-                  {STEP_STATUS_META[selectedStep.status].label}
+                  {stepStatus(selectedStep.status)}
                 </span>
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-600">

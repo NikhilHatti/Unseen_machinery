@@ -8,6 +8,7 @@ import {
   PRIORITY_META,
   WORKFLOW_STATUS_META,
 } from './formatters';
+import { useI18n } from '../i18n';
 
 interface WorkflowsViewProps {
   requests: WorkflowRequest[];
@@ -26,6 +27,7 @@ const FILTER_OPTIONS: Array<{ id: StatusFilter; label: string }> = [
 ];
 
 export function WorkflowsView({ requests, onOpenRequest, onStartNew }: WorkflowsViewProps) {
+  const { workflowStatus } = useI18n();
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -117,7 +119,7 @@ export function WorkflowsView({ requests, onOpenRequest, onStartNew }: Workflows
                     >
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="font-mono font-semibold text-slate-600">{wf.code}</span>
-                        <span className={statusMeta.colorClass}>{statusMeta.label}</span>
+                        <span className={statusMeta.colorClass}>{workflowStatus(wf.status)}</span>
                       </div>
                       <div className="mt-1 text-sm font-semibold text-slate-900">
                         {wf.extracted.title}
@@ -200,7 +202,7 @@ export function WorkflowsView({ requests, onOpenRequest, onStartNew }: Workflows
                         </td>
                         <td className="px-4 py-3.5 whitespace-nowrap">
                           <span className={`text-xs ${statusMeta.colorClass}`}>
-                            {statusMeta.label}
+                            {workflowStatus(wf.status)}
                           </span>
                           {isOverSla && (
                             <div className="mt-0.5 font-mono text-[11px] tabular-nums text-red-700">

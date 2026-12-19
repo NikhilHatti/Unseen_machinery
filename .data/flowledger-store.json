@@ -1441,5 +1441,6 @@
       "contractRef": "MSA-2026-019"
     }
   ],
-  "appliedFixIds": []
+  "appliedFixIds": [],
+  "autoRedactContact": true
 }

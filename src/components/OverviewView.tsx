@@ -10,6 +10,7 @@ import {
 } from './formatters';
 import type { NavSection } from './Sidebar';
 import { animateCount, animateDelta, animateEntrance } from './motion';
+import { useI18n } from '../i18n';
 
 interface OverviewViewProps {
   data: AppStatePayload;
@@ -30,6 +31,7 @@ function CountUp({ value, decimals = 0 }: { value: number; decimals?: number }) 
 }
 
 export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewProps) {
+  const { workflowStatus } = useI18n();
   const { metrics, requests, auditLogs, notifications } = data;
   const topBottleneck = metrics.bottlenecks[0];
   const queuePreview = requests.slice(0, 5);
@@ -251,7 +253,7 @@ export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewPr
                       </td>
                       <td className="px-4 py-3.5 whitespace-nowrap">
                         <span className={`text-xs ${statusMeta.colorClass}`}>
-                          {statusMeta.label}
+                          {workflowStatus(wf.status)}
                         </span>
                       </td>
                       <td className="px-4 py-3.5 text-xs text-slate-700 whitespace-nowrap">

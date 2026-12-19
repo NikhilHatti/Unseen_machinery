@@ -10,6 +10,8 @@ import {
   NotificationRecord,
   PolicyEvaluationItem,
   PolicyRule,
+  PolicyThresholds,
+  PolicyWhatIfResult,
   ProcessMetrics,
   RequestCategory,
   RequestPriority,
@@ -45,6 +47,8 @@ export function ruleBasedParseRequest(rawText: string): ExtractedRequestDetails 
   // Email extraction
   const emailMatch = text.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
   const requestorEmail = emailMatch ? emailMatch[1] : '';
+  const phoneMatch = text.match(/(?:phone|mobile|tel(?:ephone)?)[^\d]*(\+?\d[\d\s()-]{7,}\d)/i);
+  const requestorPhone = phoneMatch ? phoneMatch[1].replace(/\s+/g, ' ').trim() : undefined;
   const nameFromEmail = requestorEmail
     ? requestorEmail
         .split('@')[0]
@@ -148,6 +152,7 @@ export function ruleBasedParseRequest(rawText: string): ExtractedRequestDetails 
     department,
     requestorName: nameFromEmail || 'Unknown Requestor',
     requestorEmail,
+    requestorPhone,
     estimatedCostInr,
     quantity,
     vendorName,
@@ -488,9 +493,24 @@ export function buildWorkflowPlan(
   order += 1;
 
   // Helper to append a human approval step
-  const addHumanStep = (title: string, department: string, primaryId: string, slaHours: number, citations: string[]) => {
+  const addHumanStep = (
+    title: string,
+    department: string,
+    primaryId: string,
+    slaHours: number,
+    citations: string[],
+    parallel?: {
+      groupId: string;
+      branch: 'security' | 'finance';
+      waitingInParallel: boolean;
+      criticalPathHoursSaved: number;
+    }
+  ) => {
     const resolved = resolveApproverWithBackup(approvers, primaryId);
-    const isFirstWaiting = !isBlocked && !steps.some((s) => s.status === 'waiting_human');
+    const isFirstWaiting =
+      !isBlocked &&
+      (parallel?.waitingInParallel || !steps.some((s) => s.status === 'waiting_human'));
+    const startedAt = isFirstWaiting ? nowIso : undefined;
     steps.push({
       id: `${requestId}-s${order}`,
       order,
@@ -510,7 +530,10 @@ export function buildWorkflowPlan(
       slaHours,
       actualHoursSpent: 0,
       policyCitations: resolved.usedBackup ? [...citations, 'POL-DEL-06'] : citations,
-      startedAt: isFirstWaiting ? nowIso : undefined,
+      startedAt,
+      parallelGroupId: parallel?.groupId,
+      parallelBranch: parallel?.branch,
+      parallelCriticalPathHoursSaved: parallel?.criticalPathHoursSaved,
       decisionNote: resolved.usedBackup
         ? `Primary approver ${resolved.primary.name} unavailable; routed to Backup Approver ${resolved.backup?.name}.`
         : undefined,
@@ -546,7 +569,15 @@ export function buildWorkflowPlan(
       'Security',
       'apr-meera',
       isUrgent ? Math.min(12, securitySla) : securitySla,
-      ['POL-SEC-05']
+      ['POL-SEC-05'],
+      needsFinance
+        ? {
+            groupId: 'security-finance',
+            branch: 'security',
+            waitingInParallel: true,
+            criticalPathHoursSaved: 14,
+          }
+        : undefined
     );
   }
 
@@ -574,7 +605,15 @@ export function buildWorkflowPlan(
         'Finance',
         'apr-priya',
         isUrgent ? Math.min(12, standardSla) : standardSla,
-        ['POL-FIN-02']
+        ['POL-FIN-02'],
+        needsSecurity
+          ? {
+              groupId: 'security-finance',
+              branch: 'finance',
+              waitingInParallel: true,
+              criticalPathHoursSaved: 14,
+            }
+          : undefined
       );
     }
     if (needsFounder) {
@@ -653,9 +692,17 @@ export function applyWorkflowAction(
   const auditEntries: AuditLogEntry[] = [];
   const notifications: NotificationRecord[] = [];
 
-  const activeIdx = req.steps.findIndex(
-    (s) => s.status === 'waiting_human' || s.status === 'info_requested'
+  const actorWaitingIdx = req.steps.findIndex(
+    (s) =>
+      (s.status === 'waiting_human' || s.status === 'info_requested') &&
+      s.activeApproverName?.toLowerCase() === actorName.toLowerCase()
   );
+  const activeIdx =
+    actorWaitingIdx >= 0
+      ? actorWaitingIdx
+      : req.steps.findIndex(
+          (s) => s.status === 'waiting_human' || s.status === 'info_requested'
+        );
   const currentStep = activeIdx >= 0 ? req.steps[activeIdx] : undefined;
 
   const pushAudit = (
@@ -950,6 +997,9 @@ export function applyWorkflowAction(
         continue;
       }
       if (nextStep.type === 'human_approval') {
+        if (nextStep.status === 'waiting_human') {
+          break;
+        }
         nextStep.status = 'waiting_human';
         nextStep.startedAt = nowIso;
         const resolved = nextStep.primaryApproverId
@@ -1007,6 +1057,108 @@ export function applyWorkflowAction(
   }
 
   return { updatedRequest: req, auditEntries, notifications };
+}
+
+export function replayPolicyThresholds(
+  requests: WorkflowRequest[],
+  policies: PolicyRule[],
+  budgets: BudgetAccount[],
+  vendors: VendorRecord[],
+  approvers: ApproverProfile[],
+  thresholds: PolicyThresholds
+): PolicyWhatIfResult {
+  const simulatedPolicies = structuredClone(policies);
+  const thresholdPolicyIds: Array<[keyof PolicyThresholds, string]> = [
+    ['deptCap', 'POL-FIN-02'],
+    ['executiveCap', 'POL-FIN-03'],
+    ['fastTrackLimit', 'POL-PRI-07'],
+  ];
+  thresholdPolicyIds.forEach(([key, policyId]) => {
+    const value = thresholds[key];
+    if (value !== undefined) {
+      const policy = simulatedPolicies.find((item) => item.id === policyId);
+      if (policy) policy.thresholdAmountInr = value;
+    }
+  });
+
+  let executiveDropped = 0;
+  let fastTracked = 0;
+  let netHoursSaved = 0;
+  const changedRequests: PolicyWhatIfResult['changedRequests'] = [];
+  const simulatedRequests = requests.map((request) => {
+    const currentReport = evaluatePolicies(request.extracted, policies, budgets, vendors);
+    const currentPlan = buildWorkflowPlan(
+      request.id,
+      request.extracted,
+      currentReport,
+      approvers,
+      request.createdAt,
+      policies
+    );
+    const simulatedReport = evaluatePolicies(
+      request.extracted,
+      simulatedPolicies,
+      budgets,
+      vendors
+    );
+    const simulatedPlan = buildWorkflowPlan(
+      request.id,
+      request.extracted,
+      simulatedReport,
+      approvers,
+      request.createdAt,
+      simulatedPolicies
+    );
+    const currentHuman = currentPlan.steps.filter(
+      (step) => step.type === 'human_approval' && step.status !== 'skipped_fasttrack'
+    );
+    const simulatedHuman = simulatedPlan.steps.filter(
+      (step) => step.type === 'human_approval' && step.status !== 'skipped_fasttrack'
+    );
+    const currentPath = currentHuman.map((step) => step.title);
+    const simulatedPath = simulatedHuman.map((step) => step.title);
+    const currentFounder = currentPath.some((title) => title.includes('Founder'));
+    const simulatedFounder = simulatedPath.some((title) => title.includes('Founder'));
+    const currentFastTrack = currentPlan.isFastTracked;
+    const simulatedFastTrack = simulatedPlan.isFastTracked;
+    const currentHours = currentHuman.reduce((sum, step) => sum + step.slaHours, 0);
+    const simulatedHours = simulatedHuman.reduce((sum, step) => sum + step.slaHours, 0);
+    const hoursSaved = Math.max(0, currentHours - simulatedHours);
+    if (currentFounder && !simulatedFounder) executiveDropped += 1;
+    if (!currentFastTrack && simulatedFastTrack) fastTracked += 1;
+    netHoursSaved += hoursSaved;
+
+    if (currentPath.join('|') !== simulatedPath.join('|')) {
+      changedRequests.push({
+        code: request.code,
+        title: request.extracted.title,
+        currentPath,
+        simulatedPath,
+        changeType: currentFounder && !simulatedFounder
+          ? 'executive_to_finance'
+          : simulatedFastTrack
+            ? 'fast_track'
+            : 'route_changed',
+        hoursSaved,
+      });
+    }
+
+    return {
+      ...request,
+      steps: simulatedPlan.steps,
+      isFastTracked: simulatedPlan.isFastTracked,
+      fastTrackReason: simulatedPlan.fastTrackReason,
+    };
+  });
+
+  return {
+    executiveDropped,
+    fastTracked,
+    netHoursSaved,
+    currentBottleneckCount: computeProcessMetrics(requests).bottlenecks.length,
+    simulatedBottleneckCount: computeProcessMetrics(simulatedRequests).bottlenecks.length,
+    changedRequests,
+  };
 }
 
 export function computeProcessMetrics(

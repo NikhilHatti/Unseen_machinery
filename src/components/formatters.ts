@@ -68,6 +68,8 @@ export const AUDIT_ACTION_LABELS: Record<AuditActionType, string> = {
   availability_changed: 'Availability Changed',
   policy_updated: 'Policy Updated',
   sla_timeout_simulated: 'SLA Timeout Escalated',
+  critical_override: 'Critical Queue Override',
+  contact_redacted: 'Contact Redacted',
 };
 
 export function formatTimestamp(iso: string | undefined): string {
