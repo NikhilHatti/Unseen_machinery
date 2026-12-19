@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { animate } from 'animejs';
 import {
   AlertTriangle,
-  ArrowRight,
   CheckCircle2,
   Clock,
   GitBranch,
@@ -11,11 +11,91 @@ import {
 } from 'lucide-react';
 import type { WorkflowStep } from '../shared/types';
 import { STEP_STATUS_META } from './formatters';
+import { prefersReducedMotion } from './motion';
 
 interface WorkflowDiagramProps {
   steps: WorkflowStep[];
   requestorName?: string;
   compact?: boolean;
+}
+
+function FlowConnector({ active = false }: { active?: boolean }) {
+  const pathRef = useRef<SVGPathElement>(null);
+
+  useEffect(() => {
+    const path = pathRef.current;
+    if (!path || prefersReducedMotion()) return;
+    const length = path.getTotalLength();
+    path.style.strokeDasharray = `${length}`;
+    path.style.strokeDashoffset = `${length}`;
+    const animation = animate(path, {
+      strokeDashoffset: [length, 0],
+      duration: 380,
+      ease: 'outCubic',
+    });
+    return () => {
+      animation.revert();
+    };
+  }, [active]);
+
+  return (
+    <svg
+      width="46"
+      height="24"
+      viewBox="0 0 46 24"
+      className="shrink-0"
+      aria-hidden="true"
+    >
+      <path
+        ref={pathRef}
+        d="M2 12 H38"
+        fill="none"
+        stroke={active ? '#2D3A8C' : '#667085'}
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+      <path
+        d="M34 8 L39 12 L34 16"
+        fill="none"
+        stroke={active ? '#2D3A8C' : '#667085'}
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function BackupConnector({ active }: { active: boolean }) {
+  const pathRef = useRef<SVGPathElement>(null);
+
+  useEffect(() => {
+    const path = pathRef.current;
+    if (!path || !active || prefersReducedMotion()) return;
+    const animation = animate(path, {
+      strokeDashoffset: [0, -12],
+      duration: 680,
+      loop: true,
+      ease: 'linear',
+    });
+    return () => {
+      animation.revert();
+    };
+  }, [active]);
+
+  return (
+    <svg width="56" height="26" viewBox="0 0 56 26" aria-hidden="true">
+      <path
+        ref={pathRef}
+        d="M28 1 V20"
+        fill="none"
+        stroke={active ? '#B54708' : '#667085'}
+        strokeWidth="1.5"
+        strokeDasharray="6 5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
 }
 
 export function WorkflowDiagram({ steps, requestorName, compact = false }: WorkflowDiagramProps) {
@@ -89,7 +169,7 @@ export function WorkflowDiagram({ steps, requestorName, compact = false }: Workf
                 </div>
               )}
             </div>
-            <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+            <FlowConnector active={steps[0]?.status === 'waiting_human'} />
           </div>
 
           {/* Workflow Stage Nodes */}
@@ -105,6 +185,7 @@ export function WorkflowDiagram({ steps, requestorName, compact = false }: Workf
                   <button
                     type="button"
                     onClick={() => setSelectedStepId(step.id)}
+                    data-trace-backup={step.id}
                     aria-pressed={isSelected}
                     className={`flex ${compact ? 'w-36' : 'w-40'} flex-col rounded-lg border p-2.5 text-left transition-all hover:border-blue-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 ${getNodeBorderClass(
                       step,
@@ -162,12 +243,7 @@ export function WorkflowDiagram({ steps, requestorName, compact = false }: Workf
                   {/* Dashed Backup Approver 2 Branch (Phase 1 PDF F1 flowchart) */}
                   {showBackupBranch && (
                     <div className="flex flex-col items-center">
-                      <div
-                        className={`h-4 border-l border-dashed ${
-                          step.usedBackup ? 'border-amber-600' : 'border-slate-300'
-                        }`}
-                        aria-hidden="true"
-                      />
+                      <BackupConnector active={step.usedBackup} />
                       <button
                         type="button"
                         onClick={() => setSelectedStepId(step.id)}
@@ -197,7 +273,9 @@ export function WorkflowDiagram({ steps, requestorName, compact = false }: Workf
 
                 {idx < steps.length - 1 && (
                   <div className="flex h-24 items-center">
-                    <ArrowRight className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+                    <FlowConnector
+                      active={steps[idx + 1]?.status === 'waiting_human'}
+                    />
                   </div>
                 )}
               </div>

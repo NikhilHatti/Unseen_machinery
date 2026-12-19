@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { gsap } from 'gsap';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -7,6 +8,7 @@ import {
   Loader2,
   Lock,
   Mail,
+  Play,
   Printer,
   TimerOff,
   UserCheck,
@@ -34,6 +36,7 @@ import {
   WORKFLOW_STATUS_META,
 } from './formatters';
 import { WorkflowDiagram } from './WorkflowDiagram';
+import HoldButton from './kokonutui/hold-button';
 
 interface WorkflowDetailViewProps {
   request: WorkflowRequest;
@@ -62,6 +65,9 @@ export function WorkflowDetailView({
   const [note, setNote] = useState('');
   const [busyAction, setBusyAction] = useState<WorkflowActionType | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isTracePlaying, setIsTracePlaying] = useState(false);
+  const traceRef = useRef<HTMLDivElement>(null);
+  const timelineRef = useRef<ReturnType<typeof gsap.timeline> | null>(null);
 
   const reqAudit = auditLogs.filter((l) => l.requestId === request.id);
   const reqNotices = notifications.filter((n) => n.requestId === request.id);
@@ -77,6 +83,88 @@ export function WorkflowDetailView({
     (activeRole.mode === 'admin_auditor' ||
       activeRole.actorEmail.toLowerCase() === request.extracted.requestorEmail.toLowerCase() ||
       activeRole.actorName.toLowerCase() === request.extracted.requestorName.toLowerCase());
+
+  useEffect(
+    () => () => {
+      timelineRef.current?.kill();
+    },
+    []
+  );
+
+  const playTrace = () => {
+    const root = traceRef.current;
+    if (!root || isTracePlaying) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setIsTracePlaying(true);
+      window.setTimeout(() => setIsTracePlaying(false), 300);
+      return;
+    }
+
+    setIsTracePlaying(true);
+    const timeline = gsap.timeline({
+      defaults: { duration: 0.42, ease: 'power2.out' },
+      onComplete: () => setIsTracePlaying(false),
+    });
+    timelineRef.current = timeline;
+    const highlight = (target: Element | null) => {
+      if (!target) return;
+      timeline
+        .to(target, {
+          backgroundColor: '#EEF0FA',
+          boxShadow: '0 0 0 3px rgba(45,58,140,.16)',
+          duration: 0.34,
+        })
+        .to(target, {
+          backgroundColor: 'transparent',
+          boxShadow: '0 0 0 0 rgba(37,99,235,0)',
+          duration: 0.28,
+          clearProps: 'backgroundColor,boxShadow',
+        });
+    };
+
+    highlight(root.querySelector('[data-trace-phase="intake"]'));
+    highlight(root.querySelector('[data-trace-phase="completeness"]'));
+    highlight(root.querySelector('[data-trace-phase="policy"]'));
+
+    const policyRows = root.querySelectorAll('[data-policy-id]');
+    if (policyRows.length > 0) {
+      timeline.to(policyRows, {
+        backgroundColor: '#EEF0FA',
+        boxShadow: '0 0 0 3px rgba(45,58,140,.14)',
+        duration: 0.32,
+        stagger: 0.11,
+      });
+      timeline.to(policyRows, {
+        backgroundColor: 'transparent',
+        boxShadow: '0 0 0 0 rgba(37,99,235,0)',
+        duration: 0.26,
+        stagger: 0.08,
+        clearProps: 'backgroundColor,boxShadow',
+      });
+    }
+
+    const approvalStep = request.steps.find(
+      (step) => step.status === 'waiting_human' || step.status === 'info_requested'
+    );
+    highlight(root.querySelector('[data-trace-phase="approval"]'));
+    const approvalTarget = approvalStep
+      ? root.querySelector(`[data-trace-step="${approvalStep.id}"]`)
+      : null;
+    highlight(approvalTarget);
+    if (approvalStep?.usedBackup) {
+      highlight(root.querySelector(`[data-trace-backup="${approvalStep.id}"]`));
+    }
+
+    approvalStep?.policyCitations.forEach((policyId) => {
+      highlight(root.querySelector(`[data-policy-id="${policyId}"]`));
+    });
+
+    const finalStep = request.steps[request.steps.length - 1];
+    highlight(
+      finalStep ? root.querySelector(`[data-trace-step="${finalStep.id}"]`) : null
+    );
+    highlight(root.querySelector('[data-trace-phase="dispatch"]'));
+  };
 
   const handleRun = async (action: WorkflowActionType) => {
     setError(null);
@@ -110,7 +198,7 @@ export function WorkflowDetailView({
   };
 
   return (
-    <div className="space-y-6">
+    <div ref={traceRef} className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
@@ -121,18 +209,32 @@ export function WorkflowDetailView({
           <span>Back to Workflows</span>
         </button>
 
-        <button
-          type="button"
-          onClick={onPrintReport}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-        >
-          <Printer className="h-3.5 w-3.5" />
-          <span>Print Report</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={playTrace}
+            disabled={isTracePlaying}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap shrink-0"
+          >
+            <Play className="h-3.5 w-3.5" />
+            <span>{isTracePlaying ? 'Tracing...' : 'Play Live Trace'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onPrintReport}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            <span>Print Report</span>
+          </button>
+        </div>
       </div>
 
       {/* Summary Header */}
-      <section className="rounded-xl border border-slate-200 bg-white p-6">
+      <section
+        data-trace-phase="intake"
+        className="rounded-xl border border-slate-200 bg-white p-6"
+      >
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
@@ -177,7 +279,10 @@ export function WorkflowDetailView({
           </div>
         </div>
 
-        <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3 border-t border-slate-100 pt-4 text-xs sm:grid-cols-3 lg:grid-cols-6">
+        <dl
+          data-trace-phase="completeness"
+          className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3 border-t border-slate-100 pt-4 text-xs sm:grid-cols-3 lg:grid-cols-6"
+        >
           <div>
             <dt className="text-slate-500">Requestor</dt>
             <dd className="mt-0.5 font-medium text-slate-900">{request.extracted.requestorName}</dd>
@@ -212,6 +317,7 @@ export function WorkflowDetailView({
       {/* Human Authorization Action Panel */}
       {activeStep && (request.status === 'in_review' || request.status === 'info_needed') && (
         <section
+          data-trace-phase="approval"
           aria-label="Human authorization controls"
           className={`rounded-xl border p-5 ${
             request.status === 'info_needed'
@@ -283,19 +389,24 @@ export function WorkflowDetailView({
                   </button>
                 ) : (
                   <>
-                    <button
-                      type="button"
-                      onClick={() => handleRun('approve')}
+                    <HoldButton
+                      variant="green"
+                      icon={CheckCircle2}
+                      holdDuration={900}
+                      resetAfter={0}
                       disabled={busyAction !== null}
-                      className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 whitespace-nowrap shrink-0"
+                      onHoldComplete={() => handleRun('approve')}
+                      holdingLabel="Keep holding"
+                      completeLabel="Approved"
+                      className="min-w-44 whitespace-nowrap"
                     >
                       {busyAction === 'approve' ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : (
                         <CheckCircle2 className="h-3.5 w-3.5" />
                       )}
-                      <span>Approve Step</span>
-                    </button>
+                      <span>Hold to Approve</span>
+                    </HoldButton>
                     <button
                       type="button"
                       onClick={() => handleRun('request_info')}
@@ -399,7 +510,7 @@ export function WorkflowDetailView({
               const sMeta = STEP_STATUS_META[step.status];
               const isOverSla = step.slaHours > 0 && step.actualHoursSpent > step.slaHours;
               return (
-                <li key={step.id} className="p-5">
+                <li key={step.id} data-trace-step={step.id} className="p-5">
                   <div className="flex items-start gap-3.5">
                     <span
                       className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border font-mono text-xs font-semibold tabular-nums ${
@@ -492,7 +603,10 @@ export function WorkflowDetailView({
 
         {/* Right Column: Policy Explanations + Notices + Timeline */}
         <div className="space-y-6 xl:col-span-5">
-          <section className="rounded-xl border border-slate-200 bg-white">
+          <section
+            data-trace-phase="policy"
+            className="rounded-xl border border-slate-200 bg-white"
+          >
             <div className="border-b border-slate-200 px-5 py-4">
               <h2 className="text-base font-semibold text-slate-900">Explainable Policy Trace</h2>
             </div>
@@ -500,7 +614,11 @@ export function WorkflowDetailView({
               {request.policyReport.map((item) => {
                 const outcomeMeta = POLICY_OUTCOME_META[item.outcome];
                 return (
-                  <li key={item.policyId} className="px-5 py-3.5 text-xs">
+                  <li
+                    key={item.policyId}
+                    data-policy-id={item.policyId}
+                    className="px-5 py-3.5 text-xs"
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-mono font-semibold text-slate-900">{item.policyId}</span>
                       <span className={outcomeMeta.colorClass}>{outcomeMeta.label}</span>
@@ -513,7 +631,10 @@ export function WorkflowDetailView({
             </ul>
           </section>
 
-          <section className="rounded-xl border border-slate-200 bg-white">
+          <section
+            data-trace-phase="dispatch"
+            className="rounded-xl border border-slate-200 bg-white"
+          >
             <div className="border-b border-slate-200 px-5 py-4">
               <h2 className="text-base font-semibold text-slate-900">
                 Dispatched Acknowledgements ({reqNotices.length})

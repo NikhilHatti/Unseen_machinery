@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowRight } from 'lucide-react';
 import {
   Bar,
@@ -17,6 +18,7 @@ import {
 import type { AppStatePayload, WorkflowRequest, WorkflowStatus } from '../shared/types';
 import { formatInr } from '../shared/workflowEngine';
 import type { NavSection } from './Sidebar';
+import { animateCount, animateDelta, animateEntrance } from './motion';
 
 interface OverviewViewProps {
   data: AppStatePayload;
@@ -50,9 +52,47 @@ function formatCompactInr(value: number): string {
   return `₹${value}`;
 }
 
+function CountUp({ value, decimals = 0 }: { value: number; decimals?: number }) {
+  const [display, setDisplay] = useState(value);
+  const stateRef = useRef({ value });
+
+  useEffect(() => {
+    const previous = stateRef.current.value;
+    animateCount(stateRef.current, previous, value, setDisplay);
+  }, [value]);
+
+  return <>{decimals > 0 ? display.toFixed(decimals) : Math.round(display).toLocaleString('en-IN')}</>;
+}
+
 export function OverviewView({ data, onNavigate }: OverviewViewProps) {
   const { metrics, requests } = data;
   const topBottleneck = metrics.bottlenecks[0];
+  const deltaRef = useRef<HTMLSpanElement>(null);
+  const previousApprovedRef = useRef(metrics.approvedCount);
+  const previousFixCountRef = useRef(data.appliedFixIds.length);
+  const [deltaText, setDeltaText] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (metrics.approvedCount > previousApprovedRef.current) {
+      setDeltaText(`+${metrics.approvedCount - previousApprovedRef.current} approved`);
+    } else if (data.appliedFixIds.length > previousFixCountRef.current) {
+      setDeltaText('Fix applied');
+    }
+    previousApprovedRef.current = metrics.approvedCount;
+    previousFixCountRef.current = data.appliedFixIds.length;
+  }, [metrics.approvedCount, data.appliedFixIds.length]);
+
+  useEffect(() => {
+    if (!deltaText) return;
+    const frame = window.requestAnimationFrame(() => {
+      if (deltaRef.current) animateDelta(deltaRef.current);
+    });
+    const timeout = window.setTimeout(() => setDeltaText(null), 900);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timeout);
+    };
+  }, [deltaText]);
 
   const priorityOrder: Array<{ key: WorkflowRequest['extracted']['priority']; label: string }> = [
     { key: 'critical', label: 'Critical' },
@@ -138,7 +178,7 @@ export function OverviewView({ data, onNavigate }: OverviewViewProps) {
             <div className="text-xs font-medium text-slate-500">Approval Time Saved</div>
             <div className="mt-2 flex flex-wrap items-baseline gap-2.5">
               <span className="font-mono text-2xl font-semibold tabular-nums text-slate-900">
-                {metrics.timeSavedPercent}%
+                <CountUp value={metrics.timeSavedPercent} />%
               </span>
               <span className="font-mono text-xs tabular-nums text-emerald-700">
                 {metrics.totalHoursSaved.toLocaleString('en-IN')}h saved
@@ -153,7 +193,7 @@ export function OverviewView({ data, onNavigate }: OverviewViewProps) {
             <div className="text-xs font-medium text-slate-500">Active Workflows</div>
             <div className="mt-2 flex flex-wrap items-baseline gap-2">
               <span className="font-mono text-2xl font-semibold tabular-nums text-slate-900">
-                {metrics.activeCount}
+                <CountUp value={metrics.activeCount} />
               </span>
               <span className="text-xs text-slate-500 tabular-nums">
                 / {metrics.totalRequests} total
@@ -168,7 +208,7 @@ export function OverviewView({ data, onNavigate }: OverviewViewProps) {
             <div className="text-xs font-medium text-slate-500">Avg Clarification Loops</div>
             <div className="mt-2 flex flex-wrap items-baseline gap-2">
               <span className="font-mono text-2xl font-semibold tabular-nums text-slate-900">
-                {metrics.avgLoopsPerRequest}
+                <CountUp value={metrics.avgLoopsPerRequest} decimals={2} />
               </span>
               <span className="text-xs text-emerald-700">Target ≤ 1.0</span>
             </div>
@@ -185,7 +225,7 @@ export function OverviewView({ data, onNavigate }: OverviewViewProps) {
                   metrics.bottlenecks.length > 0 ? 'text-red-700' : 'text-emerald-700'
                 }`}
               >
-                {metrics.bottlenecks.length}
+                <CountUp value={metrics.bottlenecks.length} />
               </span>
               <span className="text-xs text-slate-500 tabular-nums">
                 {metrics.acknowledgementCount} notices sent
@@ -438,6 +478,15 @@ export function OverviewView({ data, onNavigate }: OverviewViewProps) {
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </section>
+      )}
+      {deltaText && (
+        <span
+          ref={deltaRef}
+          role="status"
+          className="pointer-events-none fixed bottom-5 right-5 z-50 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white shadow-lg"
+        >
+          {deltaText}
+        </span>
       )}
     </div>
   );
