@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { animate, stagger } from 'animejs';
 import { AlertTriangle, CheckCircle2, Loader2, TrendingDown } from 'lucide-react';
 import {
@@ -12,21 +12,67 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { ActiveRoleContext, ProcessMetrics } from '../shared/types';
+import type {
+  ActiveRoleContext,
+  ApproverProfile,
+  BudgetAccount,
+  PolicyRule,
+  PolicyThresholds,
+  ProcessMetrics,
+  VendorRecord,
+  WorkflowRequest,
+} from '../shared/types';
+import { replayPolicyThresholds } from '../shared/workflowEngine';
 import { animateEntrance, prefersReducedMotion } from './motion';
 
 interface InsightsViewProps {
   metrics: ProcessMetrics;
+  requests: WorkflowRequest[];
+  policies: PolicyRule[];
+  budgets: BudgetAccount[];
+  vendors: VendorRecord[];
+  approvers: ApproverProfile[];
   activeRole: ActiveRoleContext;
   onApplyFix: (fixId: string) => Promise<void>;
+  onCommitThresholds: (thresholds: PolicyThresholds) => Promise<void>;
 }
 
-export function InsightsView({ metrics, activeRole, onApplyFix }: InsightsViewProps) {
+export function InsightsView({
+  metrics,
+  requests,
+  policies,
+  budgets,
+  vendors,
+  approvers,
+  activeRole,
+  onApplyFix,
+  onCommitThresholds,
+}: InsightsViewProps) {
   const [simulateFixes, setSimulateFixes] = useState(false);
   const [applyingId, setApplyingId] = useState<string | null>(null);
+  const [committingThresholds, setCommittingThresholds] = useState(false);
+  const [thresholds, setThresholds] = useState<PolicyThresholds>(() => ({
+    deptCap: policies.find((policy) => policy.id === 'POL-FIN-02')?.thresholdAmountInr ?? 50_000,
+    executiveCap:
+      policies.find((policy) => policy.id === 'POL-FIN-03')?.thresholdAmountInr ?? 250_000,
+    fastTrackLimit:
+      policies.find((policy) => policy.id === 'POL-PRI-07')?.thresholdAmountInr ?? 25_000,
+  }));
   const comparisonChartRef = useRef<HTMLDivElement>(null);
   const stageChartRef = useRef<HTMLDivElement>(null);
   const bottleneckCardsRef = useRef<HTMLDivElement>(null);
+  const whatIf = useMemo(
+    () =>
+      replayPolicyThresholds(
+        requests,
+        policies,
+        budgets,
+        vendors,
+        approvers,
+        thresholds
+      ),
+    [requests, policies, budgets, vendors, approvers, thresholds]
+  );
 
   const handleApply = async (fixId: string) => {
     setApplyingId(fixId);
@@ -34,6 +80,15 @@ export function InsightsView({ metrics, activeRole, onApplyFix }: InsightsViewPr
       await onApplyFix(fixId);
     } finally {
       setApplyingId(null);
+    }
+  };
+
+  const handleCommit = async () => {
+    setCommittingThresholds(true);
+    try {
+      await onCommitThresholds(thresholds);
+    } finally {
+      setCommittingThresholds(false);
     }
   };
 
@@ -179,6 +234,125 @@ export function InsightsView({ metrics, activeRole, onApplyFix }: InsightsViewPr
               </Bar>
             </BarChart>
           </ResponsiveContainer>
+        </div>
+      </section>
+
+      {/* Policy What-If Simulator */}
+      <section className="rounded-xl border border-slate-200 bg-white p-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">Policy What-If Simulator</h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Replay every existing workflow against counterfactual policy thresholds in real time.
+            </p>
+          </div>
+          {activeRole.mode === 'admin_auditor' && (
+            <button
+              type="button"
+              onClick={handleCommit}
+              disabled={committingThresholds}
+              className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+            >
+              {committingThresholds ? 'Committing...' : 'Commit Thresholds'}
+            </button>
+          )}
+        </div>
+
+        <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-3">
+          {([
+            ['deptCap', 'POL-FIN-02 · Department cap', 50_000, 1_000_000],
+            ['executiveCap', 'POL-FIN-03 · Executive cap', 250_000, 2_500_000],
+            ['fastTrackLimit', 'POL-PRI-07 · Fast-track limit', 25_000, 250_000],
+          ] as const).map(([key, label, min, max]) => (
+            <div key={key} className="rounded-lg border border-slate-200 bg-slate-50/50 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor={`what-if-${key}`} className="text-xs font-semibold text-slate-900">
+                  {label}
+                </label>
+                <span className="font-mono text-xs font-semibold tabular-nums text-blue-700">
+                  ₹{(thresholds[key] ?? min).toLocaleString('en-IN')}
+                </span>
+              </div>
+              <input
+                id={`what-if-${key}`}
+                type="range"
+                min={min}
+                max={max}
+                step={5_000}
+                value={thresholds[key] ?? min}
+                onChange={(event) =>
+                  setThresholds((previous) => ({
+                    ...previous,
+                    [key]: Number(event.target.value),
+                  }))
+                }
+                className="mt-3 w-full accent-blue-700"
+              />
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded-lg border border-slate-200 p-3">
+            <div className="text-[11px] text-slate-500">Executive gates dropped</div>
+            <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-slate-900">
+              {whatIf.executiveDropped}
+            </div>
+          </div>
+          <div className="rounded-lg border border-slate-200 p-3">
+            <div className="text-[11px] text-slate-500">Fast-tracked</div>
+            <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-slate-900">
+              {whatIf.fastTracked}
+            </div>
+          </div>
+          <div className="rounded-lg border border-slate-200 p-3">
+            <div className="text-[11px] text-slate-500">Net hours saved</div>
+            <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-emerald-700">
+              {whatIf.netHoursSaved}h
+            </div>
+          </div>
+          <div className="rounded-lg border border-slate-200 p-3">
+            <div className="text-[11px] text-slate-500">Bottlenecks</div>
+            <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-slate-900">
+              {whatIf.currentBottleneckCount} → {whatIf.simulatedBottleneckCount}
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-5 grid grid-cols-1 gap-3 lg:grid-cols-2">
+          {whatIf.changedRequests.length === 0 ? (
+            <div className="col-span-full rounded-lg border border-slate-200 bg-slate-50/50 p-4 text-xs text-slate-500">
+              No workflow paths change at these thresholds.
+            </div>
+          ) : (
+            whatIf.changedRequests.map((change) => (
+              <article key={change.code} className="rounded-lg border border-slate-200 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="font-mono text-xs font-semibold text-slate-900">{change.code}</span>
+                    <span className="ml-2 text-xs text-slate-500">{change.title}</span>
+                  </div>
+                  <span className="font-mono text-xs font-semibold text-emerald-700">
+                    {change.hoursSaved}h saved
+                  </span>
+                </div>
+                <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="rounded-md bg-slate-50 p-2.5">
+                    <div className="text-[10px] font-semibold uppercase text-slate-500">Current path</div>
+                    <div className="mt-1 text-[11px] leading-relaxed text-slate-700">
+                      {change.currentPath.join(' → ')}
+                    </div>
+                  </div>
+                  <div className="rounded-md bg-blue-50 p-2.5">
+                    <div className="text-[10px] font-semibold uppercase text-blue-700">Simulated path</div>
+                    <div className="mt-1 text-[11px] leading-relaxed text-slate-700">
+                      {change.simulatedPath.join(' → ')}
+                    </div>
+                  </div>
+                </div>
+              </article>
+            ))
+          )}
         </div>
       </section>
 

@@ -17,14 +17,17 @@ import {
   evaluateCompleteness,
   evaluatePolicies,
   formatInr,
+  replayPolicyThresholds,
   ruleBasedParseRequest,
 } from './src/shared/workflowEngine';
 import type {
   ExtractedRequestDetails,
+  PolicyThresholds,
   RequestCategory,
   RequestPriority,
   WorkflowActionType,
   WorkflowRequest,
+  VendorRecord,
 } from './src/shared/types';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -61,6 +64,7 @@ function sanitizeDetails(input: Record<string, unknown>): ExtractedRequestDetail
     department: str(input.department, 80),
     requestorName: str(input.requestorName, 100) || 'Unknown Requestor',
     requestorEmail: str(input.requestorEmail, 120),
+    requestorPhone: str(input.requestorPhone, 40) || undefined,
     estimatedCostInr: num(input.estimatedCostInr),
     quantity: num(input.quantity),
     vendorName: str(input.vendorName, 120),
@@ -72,6 +76,30 @@ function sanitizeDetails(input: Record<string, unknown>): ExtractedRequestDetail
     includesSensitiveData: Boolean(input.includesSensitiveData),
     headcountImpact: num(input.headcountImpact),
     confidenceNote: str(input.confidenceNote, 240),
+  };
+}
+
+function redactClosedRequest(request: WorkflowRequest, nowIso: string) {
+  if (request.privacyRedacted) return null;
+  request.extracted.requestorEmail = 'redacted@example.invalid';
+  request.extracted.requestorPhone = '[REDACTED]';
+  request.rawText = request.rawText
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[REDACTED EMAIL]')
+    .replace(/(?:\+?\d[\d\s()-]{7,}\d)/g, '[REDACTED PHONE]');
+  request.privacyRedacted = true;
+  request.redactedAt = nowIso;
+  return {
+    id: `aud-${Date.now()}-redact`,
+    requestId: request.id,
+    requestTitle: request.extracted.title,
+    timestamp: nowIso,
+    action: 'contact_redacted' as const,
+    actorName: 'Privacy Engine',
+    actorRole: 'Automated Redaction',
+    department: 'Governance',
+    stageTitle: 'Closed Request Privacy',
+    policyId: 'PRIVACY-AUTO-01',
+    explanation: 'Requestor email and phone were masked after the workflow closed.',
   };
 }
 
@@ -170,6 +198,10 @@ async function startServer() {
       }
       const sourceChannel = req.body?.sourceChannel === 'intake_form' ? 'intake_form' : 'email_paste';
       const extractionMethod = req.body?.extractionMethod === 'gemini_ai' ? 'gemini_ai' : 'rule_based';
+      const escalationNote =
+        typeof req.body?.escalationNote === 'string'
+          ? req.body.escalationNote.trim().slice(0, 500)
+          : '';
 
       const store = loadStore();
       const extracted = sanitizeDetails(req.body.details as Record<string, unknown>);
@@ -189,6 +221,28 @@ async function startServer() {
       }
 
       const nowIso = new Date().toISOString();
+      const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+      const criticalCount = extracted.priority === 'critical'
+        ? store.requests.filter((request) => {
+            const sameRequestor =
+              request.extracted.requestorEmail.toLowerCase() ===
+              extracted.requestorEmail.toLowerCase();
+            return (
+              sameRequestor &&
+              request.extracted.priority === 'critical' &&
+              new Date(request.createdAt).getTime() >= sevenDaysAgo
+            );
+          }).length
+        : 0;
+      if (criticalCount >= 2 && !escalationNote) {
+        res.status(409).json({
+          error: 'POL-PRI-07 escalation note required: this requestor has submitted 2+ Critical requests in 7 days.',
+          requiresEscalationNote: true,
+          criticalCount,
+        });
+        return;
+      }
+
       const nextNum = 101 + store.requests.length;
       const id = `req-${Date.now()}`;
       const code = `WF-2026-${nextNum}`;
@@ -213,7 +267,18 @@ async function startServer() {
         isFastTracked: plan.isFastTracked,
         fastTrackReason: plan.fastTrackReason,
         acknowledgementsSent: 1,
+        budgetReserved: false,
+        criticalEscalationNote: escalationNote || undefined,
       };
+
+      const amount = extracted.estimatedCostInr ?? 0;
+      const departmentBudget = store.budgets.find(
+        (budget) => budget.department.toLowerCase() === extracted.department.toLowerCase()
+      );
+      if (departmentBudget && amount > 0) {
+        departmentBudget.reservedInr += amount;
+        newRequest.budgetReserved = true;
+      }
 
       const firstWaiting = newRequest.steps.find((s) => s.status === 'waiting_human');
 
@@ -261,6 +326,23 @@ async function startServer() {
           explanation: `Submission receipt sent to ${extracted.requestorEmail || extracted.requestorName}. Routed to ${firstWaiting?.activeApproverName || 'queue'}.`,
         }
       );
+
+      if (escalationNote) {
+        store.auditLogs.unshift({
+          id: `aud-${Date.now()}-critical`,
+          requestId: id,
+          requestTitle: extracted.title,
+          timestamp: nowIso,
+          action: 'critical_override',
+          actorName: extracted.requestorName,
+          actorRole: 'Requestor',
+          department: extracted.department,
+          stageTitle: 'POL-PRI-07 Critical Queue Guard',
+          policyId: 'POL-PRI-07',
+          explanation: `Critical request override logged after ${criticalCount} prior Critical requests in 7 days. Escalation note: ${escalationNote}`,
+          metadataNote: escalationNote,
+        });
+      }
 
       store.notifications.unshift({
         id: `ntf-${Date.now()}-1`,
@@ -317,6 +399,31 @@ async function startServer() {
 
       const target = store.requests[idx];
       const result = applyWorkflowAction(target, action, store.approvers, actorName, note);
+      const amount = result.updatedRequest.extracted.estimatedCostInr ?? 0;
+      const departmentBudget = store.budgets.find(
+        (budget) =>
+          budget.department.toLowerCase() ===
+          result.updatedRequest.extracted.department.toLowerCase()
+      );
+      if (result.updatedRequest.budgetReserved && departmentBudget && amount > 0) {
+        if (action === 'approve' && result.updatedRequest.status === 'approved') {
+          departmentBudget.reservedInr = Math.max(0, departmentBudget.reservedInr - amount);
+          departmentBudget.spentInr += amount;
+          result.updatedRequest.budgetReserved = false;
+        } else if (action === 'reject') {
+          departmentBudget.reservedInr = Math.max(0, departmentBudget.reservedInr - amount);
+          result.updatedRequest.budgetReserved = false;
+        }
+      }
+
+      if (
+        store.autoRedactContact &&
+        (result.updatedRequest.status === 'approved' ||
+          result.updatedRequest.status === 'rejected')
+      ) {
+        const redactAudit = redactClosedRequest(result.updatedRequest, new Date().toISOString());
+        if (redactAudit) store.auditLogs.unshift(redactAudit);
+      }
       store.requests[idx] = result.updatedRequest;
       store.auditLogs.unshift(...result.auditEntries);
       store.notifications.unshift(...result.notifications);
@@ -481,6 +588,206 @@ async function startServer() {
       res.json({ policy, state: buildStatePayload(store) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to update policy.' });
+    }
+  });
+
+  app.post('/api/policies/what-if', (req: Request, res: Response) => {
+    try {
+      const thresholds = req.body?.thresholds as PolicyThresholds | undefined;
+      if (!thresholds || typeof thresholds !== 'object') {
+        res.status(400).json({ error: 'Policy thresholds are required.' });
+        return;
+      }
+      const values = [
+        thresholds.deptCap,
+        thresholds.executiveCap,
+        thresholds.fastTrackLimit,
+      ].filter((value) => value !== undefined);
+      if (
+        values.some(
+          (value) =>
+            !Number.isFinite(value) ||
+            Number(value) < 1000 ||
+            Number(value) > 50_000_000
+        )
+      ) {
+        res.status(400).json({ error: 'Thresholds must be between ₹1,000 and ₹5,00,00,000.' });
+        return;
+      }
+      const store = loadStore();
+      const result = replayPolicyThresholds(
+        store.requests,
+        store.policies,
+        store.budgets,
+        store.vendors,
+        store.approvers,
+        thresholds
+      );
+      res.json({ result });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'What-if replay failed.' });
+    }
+  });
+
+  app.post('/api/policies/commit-simulation', (req: Request, res: Response) => {
+    try {
+      const thresholds = req.body?.thresholds as PolicyThresholds | undefined;
+      const actorName =
+        typeof req.body?.actorName === 'string' && req.body.actorName.trim()
+          ? req.body.actorName.trim().slice(0, 100)
+          : 'Admin / Auditor';
+      if (!thresholds || typeof thresholds !== 'object') {
+        res.status(400).json({ error: 'Policy thresholds are required.' });
+        return;
+      }
+      const store = loadStore();
+      const updates: Array<[string, number | undefined]> = [
+        ['POL-FIN-02', thresholds.deptCap],
+        ['POL-FIN-03', thresholds.executiveCap],
+        ['POL-PRI-07', thresholds.fastTrackLimit],
+      ];
+      const changes: string[] = [];
+      updates.forEach(([policyId, value]) => {
+        if (value === undefined) return;
+        const policy = store.policies.find((item) => item.id === policyId);
+        if (!policy) return;
+        if (!Number.isFinite(value) || value < 1000 || value > 50_000_000) {
+          throw new Error(`Invalid threshold for ${policyId}.`);
+        }
+        const previous = policy.thresholdAmountInr;
+        policy.thresholdAmountInr = Math.round(value);
+        changes.push(`${policyId} ${formatInr(previous)} → ${formatInr(policy.thresholdAmountInr)}`);
+      });
+      if (changes.length === 0) {
+        res.status(400).json({ error: 'No policy thresholds supplied.' });
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      store.auditLogs.unshift({
+        id: `aud-${Date.now()}-what-if`,
+        requestId: 'system',
+        requestTitle: 'Policy What-If Commit',
+        timestamp: nowIso,
+        action: 'policy_updated',
+        actorName,
+        actorRole: 'Policy Governance',
+        department: 'Governance',
+        stageTitle: 'Policy What-If Simulator',
+        policyId: 'POL-FIN-02',
+        explanation: `Committed simulated thresholds: ${changes.join(', ')}.`,
+        metadataNote: changes.join('; '),
+      });
+      saveStore(store);
+      res.json({ state: buildStatePayload(store) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Could not commit thresholds.' });
+    }
+  });
+
+  app.post('/api/vendors', (req: Request, res: Response) => {
+    try {
+      const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 120) : '';
+      const category = req.body?.category as RequestCategory;
+      const riskTier = req.body?.riskTier;
+      const contractRef =
+        typeof req.body?.contractRef === 'string'
+          ? req.body.contractRef.trim().slice(0, 80)
+          : '';
+      if (!name || !ALLOWED_CATEGORIES.includes(category)) {
+        res.status(400).json({ error: 'Vendor name and category are required.' });
+        return;
+      }
+      if (!['low', 'medium', 'high'].includes(riskTier)) {
+        res.status(400).json({ error: 'Risk tier must be low, medium, or high.' });
+        return;
+      }
+      const store = loadStore();
+      const vendor: VendorRecord = {
+        id: `vendor-${Date.now()}`,
+        name,
+        category,
+        approved: true,
+        riskTier,
+        maxAutoOrderInr: 0,
+        contractRef: contractRef || `CONTRACT-${Date.now().toString().slice(-6)}`,
+      };
+      store.vendors.unshift(vendor);
+      store.auditLogs.unshift({
+        id: `aud-${Date.now()}-vendor`,
+        requestId: 'system',
+        requestTitle: `Vendor Added: ${vendor.name}`,
+        timestamp: new Date().toISOString(),
+        action: 'policy_updated',
+        actorName: 'Finance / Admin',
+        actorRole: 'Vendor Governance',
+        department: 'Finance',
+        stageTitle: 'Approved Vendor Registry',
+        policyId: 'POL-VND-04',
+        explanation: `${vendor.name} added as approved with ${riskTier} risk tier.`,
+      });
+      saveStore(store);
+      res.status(201).json({ vendor, state: buildStatePayload(store) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Could not add vendor.' });
+    }
+  });
+
+  app.patch('/api/vendors/:id', (req: Request, res: Response) => {
+    try {
+      const store = loadStore();
+      const vendor = store.vendors.find((item) => item.id === req.params.id);
+      if (!vendor) {
+        res.status(404).json({ error: 'Vendor not found.' });
+        return;
+      }
+      if (req.body?.riskTier !== undefined) {
+        if (!['low', 'medium', 'high'].includes(req.body.riskTier)) {
+          res.status(400).json({ error: 'Risk tier must be low, medium, or high.' });
+          return;
+        }
+        vendor.riskTier = req.body.riskTier;
+      }
+      if (req.body?.approved !== undefined) {
+        vendor.approved = Boolean(req.body.approved);
+      }
+      store.auditLogs.unshift({
+        id: `aud-${Date.now()}-vendor`,
+        requestId: 'system',
+        requestTitle: `Vendor Updated: ${vendor.name}`,
+        timestamp: new Date().toISOString(),
+        action: 'policy_updated',
+        actorName: 'Finance / Admin',
+        actorRole: 'Vendor Governance',
+        department: 'Finance',
+        stageTitle: 'Approved Vendor Registry',
+        policyId: 'POL-VND-04',
+        explanation: `${vendor.name} updated: approved=${vendor.approved}, risk=${vendor.riskTier}.`,
+      });
+      saveStore(store);
+      res.json({ vendor, state: buildStatePayload(store) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Could not update vendor.' });
+    }
+  });
+
+  app.patch('/api/privacy/redaction', (req: Request, res: Response) => {
+    try {
+      const enabled = Boolean(req.body?.enabled);
+      const store = loadStore();
+      store.autoRedactContact = enabled;
+      const nowIso = new Date().toISOString();
+      if (enabled) {
+        store.requests.forEach((request) => {
+          if (request.status === 'approved' || request.status === 'rejected') {
+            const audit = redactClosedRequest(request, nowIso);
+            if (audit) store.auditLogs.unshift(audit);
+          }
+        });
+      }
+      saveStore(store);
+      res.json({ state: buildStatePayload(store) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Could not update privacy rule.' });
     }
   });
 

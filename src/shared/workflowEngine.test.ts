@@ -18,6 +18,7 @@ import {
   evaluatePolicies,
   filterRequestsForRole,
   ruleBasedParseRequest,
+  replayPolicyThresholds,
   sortQueueByPriority,
 } from './workflowEngine';
 
@@ -276,4 +277,60 @@ test('filterRequestsForRole and canActOnStep enforce visibility and authorizatio
   assert.equal(canActOnStep(req1001Step, nayeemRole), false);
   // Priya is Backup Approver 2 for Vikram Desai on req-1001
   assert.equal(canActOnStep(req1001Step, priyaRole), true);
+});
+
+test('parallel security and finance gates both wait and allow either approver to sign off', () => {
+  const details = {
+    ...SEED_REQUESTS[0].extracted,
+    category: 'security_audit' as const,
+    estimatedCostInr: 340000,
+  };
+  const report = evaluatePolicies(details, SEED_POLICIES, SEED_BUDGETS, SEED_VENDORS);
+  const plan = buildWorkflowPlan(
+    'parallel-test',
+    details,
+    report,
+    SEED_APPROVERS,
+    '2026-12-20T00:00:00Z',
+    SEED_POLICIES
+  );
+  const parallel = plan.steps.filter((step) => step.parallelGroupId === 'security-finance');
+  assert.equal(parallel.length, 2);
+  assert.ok(parallel.every((step) => step.status === 'waiting_human'));
+  assert.equal(parallel[0].parallelBranch, 'security');
+  assert.equal(parallel[1].parallelBranch, 'finance');
+
+  const result = applyWorkflowAction(
+    {
+      ...SEED_REQUESTS[0],
+      id: 'parallel-test',
+      steps: plan.steps,
+      status: 'in_review',
+    },
+    'approve',
+    SEED_APPROVERS,
+    'Meera Kulkarni',
+    'Security scope approved.'
+  );
+  const finance = result.updatedRequest.steps.find(
+    (step) => step.parallelBranch === 'finance'
+  );
+  assert.equal(finance?.status, 'waiting_human');
+  assert.equal(
+    result.updatedRequest.steps.find((step) => step.parallelBranch === 'security')?.status,
+    'completed'
+  );
+});
+
+test('replayPolicyThresholds counterfactually drops executive review', () => {
+  const result = replayPolicyThresholds(
+    SEED_REQUESTS,
+    SEED_POLICIES,
+    SEED_BUDGETS,
+    SEED_VENDORS,
+    SEED_APPROVERS,
+    { executiveCap: 500000 }
+  );
+  assert.ok(result.executiveDropped >= 1);
+  assert.ok(result.changedRequests.some((change) => change.code === 'WF-2026-101'));
 });

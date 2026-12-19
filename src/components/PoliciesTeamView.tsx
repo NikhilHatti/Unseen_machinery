@@ -15,6 +15,7 @@ import type {
   ApproverProfile,
   BudgetAccount,
   PolicyRule,
+  RequestCategory,
   VendorRecord,
 } from '../shared/types';
 import { formatInr } from '../shared/workflowEngine';
@@ -26,12 +27,21 @@ interface PoliciesTeamViewProps {
   approvers: ApproverProfile[];
   budgets: BudgetAccount[];
   vendors: VendorRecord[];
+  autoRedactContact: boolean;
   activeRole: ActiveRoleContext;
   onToggleAvailability: (approverId: string, available: boolean) => Promise<void>;
   onUpdatePolicy: (
     policyId: string,
     updates: { thresholdAmountInr?: number; slaHoursDefault?: number }
   ) => Promise<void>;
+  onAddVendor: (
+    vendor: Pick<VendorRecord, 'name' | 'category' | 'riskTier' | 'contractRef'>
+  ) => Promise<void>;
+  onUpdateVendor: (
+    vendorId: string,
+    updates: { riskTier?: VendorRecord['riskTier']; approved?: boolean }
+  ) => Promise<void>;
+  onTogglePrivacy: (enabled: boolean) => Promise<void>;
 }
 
 export function PoliciesTeamView({
@@ -39,9 +49,13 @@ export function PoliciesTeamView({
   approvers,
   budgets,
   vendors,
+  autoRedactContact,
   activeRole,
   onToggleAvailability,
   onUpdatePolicy,
+  onAddVendor,
+  onUpdateVendor,
+  onTogglePrivacy,
 }: PoliciesTeamViewProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editingPolicyId, setEditingPolicyId] = useState<string | null>(null);
@@ -49,8 +63,18 @@ export function PoliciesTeamView({
   const [draftSla, setDraftSla] = useState('');
   const [policyError, setPolicyError] = useState<string | null>(null);
   const [savingPolicyId, setSavingPolicyId] = useState<string | null>(null);
+  const [vendorBusyId, setVendorBusyId] = useState<string | null>(null);
+  const [privacyBusy, setPrivacyBusy] = useState(false);
+  const [newVendorName, setNewVendorName] = useState('');
+  const [newVendorCategory, setNewVendorCategory] = useState<RequestCategory>('procurement');
+  const [newVendorRisk, setNewVendorRisk] =
+    useState<VendorRecord['riskTier']>('medium');
+  const [newVendorContract, setNewVendorContract] = useState('');
 
   const canEditPolicies = activeRole.mode === 'admin_auditor';
+  const canManageVendors =
+    activeRole.mode === 'admin_auditor' ||
+    activeRole.roleTitle.toLowerCase().includes('finance');
   const thresholdPolicy = policies.find((policy) => policy.id === editingPolicyId);
   const inspectedThreshold =
     thresholdPolicy?.editableThreshold && draftThreshold
@@ -116,6 +140,39 @@ export function PoliciesTeamView({
       setPolicyError(err instanceof Error ? err.message : 'Unable to save policy change.');
     } finally {
       setSavingPolicyId(null);
+    }
+  };
+
+  const handleAddVendor = async () => {
+    if (!newVendorName.trim()) return;
+    await onAddVendor({
+      name: newVendorName.trim(),
+      category: newVendorCategory,
+      riskTier: newVendorRisk,
+      contractRef: newVendorContract.trim(),
+    });
+    setNewVendorName('');
+    setNewVendorContract('');
+  };
+
+  const handleVendorUpdate = async (
+    vendorId: string,
+    updates: { riskTier?: VendorRecord['riskTier']; approved?: boolean }
+  ) => {
+    setVendorBusyId(vendorId);
+    try {
+      await onUpdateVendor(vendorId, updates);
+    } finally {
+      setVendorBusyId(null);
+    }
+  };
+
+  const handlePrivacyToggle = async () => {
+    setPrivacyBusy(true);
+    try {
+      await onTogglePrivacy(!autoRedactContact);
+    } finally {
+      setPrivacyBusy(false);
     }
   };
 
@@ -313,6 +370,29 @@ export function PoliciesTeamView({
         </div>
       </section>
 
+      {/* Privacy redaction rule */}
+      <section className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-5 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900">Privacy Auto-Redaction on Close</h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Automatically mask requestor email and phone after approved or rejected workflows close.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={handlePrivacyToggle}
+          disabled={privacyBusy || !canEditPolicies}
+          aria-pressed={autoRedactContact}
+          className={`rounded-lg border px-3.5 py-2 text-xs font-semibold disabled:opacity-50 ${
+            autoRedactContact
+              ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+              : 'border-slate-300 bg-white text-slate-700'
+          }`}
+        >
+          {autoRedactContact ? 'Auto-Redaction On' : 'Auto-Redaction Off'}
+        </button>
+      </section>
+
       {/* Budgets & Vendors Split */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <section className="rounded-xl border border-slate-200 bg-white">
@@ -412,6 +492,56 @@ export function PoliciesTeamView({
           <div className="border-b border-slate-200 px-5 py-4">
             <h2 className="text-base font-semibold text-slate-900">Approved Vendor Registry</h2>
           </div>
+          {canManageVendors && (
+            <div className="grid grid-cols-1 gap-2 border-b border-slate-100 p-5 sm:grid-cols-2 lg:grid-cols-4">
+              <input
+                value={newVendorName}
+                onChange={(event) => setNewVendorName(event.target.value)}
+                placeholder="Vendor name"
+                className="rounded-lg border border-slate-200 px-3 py-2 text-xs"
+              />
+              <select
+                value={newVendorCategory}
+                onChange={(event) =>
+                  setNewVendorCategory(event.target.value as RequestCategory)
+                }
+                className="rounded-lg border border-slate-200 px-3 py-2 text-xs"
+              >
+                {Object.entries(CATEGORY_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={newVendorRisk}
+                onChange={(event) =>
+                  setNewVendorRisk(event.target.value as VendorRecord['riskTier'])
+                }
+                className="rounded-lg border border-slate-200 px-3 py-2 text-xs"
+              >
+                <option value="low">Low risk</option>
+                <option value="medium">Medium risk</option>
+                <option value="high">High risk</option>
+              </select>
+              <div className="flex gap-2">
+                <input
+                  value={newVendorContract}
+                  onChange={(event) => setNewVendorContract(event.target.value)}
+                  placeholder="Contract ref"
+                  className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddVendor}
+                  disabled={!newVendorName.trim()}
+                  className="rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  Add
+                </button>
+              </div>
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
@@ -420,6 +550,7 @@ export function PoliciesTeamView({
                   <th className="px-4 py-2.5 font-medium">Category</th>
                   <th className="px-4 py-2.5 font-medium">Contract</th>
                   <th className="px-5 py-2.5 text-right font-medium">Risk Tier</th>
+                  <th className="px-5 py-2.5 text-right font-medium">Approval</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -434,8 +565,47 @@ export function PoliciesTeamView({
                     <td className="px-4 py-3 font-mono text-slate-600 whitespace-nowrap">
                       {v.contractRef}
                     </td>
-                    <td className="px-5 py-3 text-right capitalize text-slate-700 whitespace-nowrap">
-                      {v.riskTier}
+                    <td className="px-5 py-3 text-right whitespace-nowrap">
+                      {canManageVendors ? (
+                        <select
+                          value={v.riskTier}
+                          disabled={vendorBusyId === v.id}
+                          onChange={(event) =>
+                            handleVendorUpdate(v.id, {
+                              riskTier: event.target.value as VendorRecord['riskTier'],
+                            })
+                          }
+                          className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs"
+                        >
+                          <option value="low">Low</option>
+                          <option value="medium">Medium</option>
+                          <option value="high">High</option>
+                        </select>
+                      ) : (
+                        <span className="capitalize text-slate-700">{v.riskTier}</span>
+                      )}
+                    </td>
+                    <td className="px-5 py-3 text-right whitespace-nowrap">
+                      {canManageVendors ? (
+                        <button
+                          type="button"
+                          disabled={vendorBusyId === v.id}
+                          onClick={() =>
+                            handleVendorUpdate(v.id, { approved: !v.approved })
+                          }
+                          className={`rounded-md border px-2.5 py-1 text-xs font-semibold ${
+                            v.approved
+                              ? 'border-red-200 text-red-700 hover:bg-red-50'
+                              : 'border-emerald-200 text-emerald-700 hover:bg-emerald-50'
+                          }`}
+                        >
+                          {v.approved ? 'Revoke' : 'Reapprove'}
+                        </button>
+                      ) : (
+                        <span className={v.approved ? 'text-emerald-700' : 'text-red-700'}>
+                          {v.approved ? 'Approved' : 'Revoked'}
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))}

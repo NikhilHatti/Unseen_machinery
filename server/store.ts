@@ -29,6 +29,7 @@ interface PersistedStore {
   budgets: BudgetAccount[];
   vendors: VendorRecord[];
   appliedFixIds: string[];
+  autoRedactContact: boolean;
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
@@ -44,6 +45,7 @@ function createSeedStore(): PersistedStore {
     budgets: structuredClone(SEED_BUDGETS),
     vendors: structuredClone(SEED_VENDORS),
     appliedFixIds: [],
+    autoRedactContact: true,
   };
 }
 
@@ -71,6 +73,8 @@ export function loadStore(): PersistedStore {
           budgets: Array.isArray(parsed.budgets) ? parsed.budgets : structuredClone(SEED_BUDGETS),
           vendors: Array.isArray(parsed.vendors) ? parsed.vendors : structuredClone(SEED_VENDORS),
           appliedFixIds: Array.isArray(parsed.appliedFixIds) ? parsed.appliedFixIds : [],
+          autoRedactContact:
+            typeof parsed.autoRedactContact === 'boolean' ? parsed.autoRedactContact : true,
         };
         return memoryStore;
       }
@@ -120,5 +124,6 @@ export function buildStatePayload(store: PersistedStore): AppStatePayload {
     vendors: store.vendors,
     metrics: computeProcessMetrics(sortedRequests, appliedFixIds),
     appliedFixIds,
+    autoRedactContact: store.autoRedactContact,
   };
 }

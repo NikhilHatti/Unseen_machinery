@@ -32,6 +32,7 @@ import {
 import { CATEGORY_LABELS, POLICY_OUTCOME_META, PRIORITY_META } from './formatters';
 import { WorkflowDiagram } from './WorkflowDiagram';
 import { animateEntrance } from './motion';
+import { useI18n } from '../i18n';
 
 interface NewRequestViewProps {
   policies: PolicyRule[];
@@ -48,12 +49,15 @@ export function NewRequestView({
   approvers,
   onSubmitted,
 }: NewRequestViewProps) {
+  const { t } = useI18n();
   const [rawText, setRawText] = useState(SAMPLE_REQUEST_TEMPLATES[0].rawText);
   const [sourceChannel, setSourceChannel] = useState<'email_paste' | 'intake_form'>('email_paste');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [requiresEscalationNote, setRequiresEscalationNote] = useState(false);
+  const [escalationNote, setEscalationNote] = useState('');
   const policyRowsRef = useRef<HTMLTableSectionElement>(null);
   const [extractionMethod, setExtractionMethod] = useState<'gemini_ai' | 'rule_based' | null>(null);
   const [details, setDetails] = useState<ExtractedRequestDetails | null>(null);
@@ -123,7 +127,7 @@ export function NewRequestView({
     if (!details) return;
     setSubmitError(null);
     if (completeness && !completeness.isComplete) {
-      setSubmitError('Complete all required fields flagged by POL-CMP-01 before submitting.');
+      setSubmitError(t('error.complete'));
       return;
     }
 
@@ -137,16 +141,20 @@ export function NewRequestView({
           sourceChannel,
           extractionMethod: extractionMethod ?? 'rule_based',
           details,
+          escalationNote,
         }),
       });
       const payload = await response.json();
       if (!response.ok) {
+        if (payload.requiresEscalationNote) {
+          setRequiresEscalationNote(true);
+        }
         setSubmitError(payload.error || 'Unable to submit workflow request.');
         return;
       }
       onSubmitted(payload.request);
     } catch {
-      setSubmitError('Network error while submitting workflow.');
+      setSubmitError(t('error.network'));
     } finally {
       setIsSubmitting(false);
     }
@@ -234,14 +242,14 @@ export function NewRequestView({
             </div>
 
             <label htmlFor="raw-request-input" className="sr-only">
-              Natural-language request text
+              {t('field.raw_request')}
             </label>
             <textarea
               id="raw-request-input"
               rows={11}
               value={rawText}
               onChange={(e) => setRawText(e.target.value)}
-              placeholder="Paste an email request describing what you need, department, cost estimate, vendor, and target date..."
+              placeholder={t('field.raw_placeholder')}
               className="w-full rounded-lg border border-slate-200 bg-slate-50/50 p-3.5 font-mono text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-700/15"
             />
 
@@ -275,7 +283,7 @@ export function NewRequestView({
                 ) : (
                   <FileSearch className="h-3.5 w-3.5" />
                 )}
-                <span>{isAnalyzing ? 'Analyzing...' : 'Analyze with AI'}</span>
+                <span>{isAnalyzing ? t('field.analyzing') : t('field.analyze_ai')}</span>
               </button>
               <button
                 type="button"
@@ -283,7 +291,7 @@ export function NewRequestView({
                 disabled={isAnalyzing}
                 className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap shrink-0"
               >
-                <span>Parse with Rules</span>
+                <span>{t('field.parse_rules')}</span>
               </button>
             </div>
           </section>
@@ -293,7 +301,7 @@ export function NewRequestView({
             <section className="rounded-xl border border-slate-200 bg-white p-5">
               <div className="mb-4 flex items-start justify-between gap-3">
                 <div>
-                  <h2 className="text-base font-semibold text-slate-900">Extracted Details</h2>
+                  <h2 className="text-base font-semibold text-slate-900">{t('field.extracted')}</h2>
                   <p className="text-xs text-slate-500">
                     Method: {extractionMethod === 'gemini_ai' ? 'Gemini AI Extractor' : 'Rule-Based Parser'} · Edit any field to satisfy policy checks.
                   </p>
@@ -303,7 +311,7 @@ export function NewRequestView({
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                 <div className="sm:col-span-2">
                   <label htmlFor="ext-title" className="mb-1 block text-xs font-medium text-slate-700">
-                    Request Title
+                    {t('field.title')}
                   </label>
                   <input
                     id="ext-title"
@@ -316,14 +324,14 @@ export function NewRequestView({
 
                 <div>
                   <label htmlFor="ext-dept" className="mb-1 block text-xs font-medium text-slate-700">
-                    Department {missingFieldSet.has('department') && <span className="text-red-700">*</span>}
+                    {t('field.department')} {missingFieldSet.has('department') && <span className="text-red-700">*</span>}
                   </label>
                   <input
                     id="ext-dept"
                     type="text"
                     value={details.department}
                     onChange={(e) => updateField('department', e.target.value)}
-                    placeholder="e.g. HR & People"
+                    placeholder={t('field.placeholder_department')}
                     className={`w-full rounded-lg border px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none ${
                       missingFieldSet.has('department') ? 'border-red-400 bg-red-50/40' : 'border-slate-200'
                     }`}
@@ -332,14 +340,14 @@ export function NewRequestView({
 
                 <div>
                   <label htmlFor="ext-cc" className="mb-1 block text-xs font-medium text-slate-700">
-                    Cost Center {missingFieldSet.has('costCenter') && <span className="text-red-700">*</span>}
+                    {t('field.cost_center')} {missingFieldSet.has('costCenter') && <span className="text-red-700">*</span>}
                   </label>
                   <input
                     id="ext-cc"
                     type="text"
                     value={details.costCenter}
                     onChange={(e) => updateField('costCenter', e.target.value.toUpperCase())}
-                    placeholder="e.g. CC-HR-2026-Q1"
+                    placeholder={t('field.placeholder_cost_center')}
                     className={`w-full rounded-lg border px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-700 focus:outline-none ${
                       missingFieldSet.has('costCenter') ? 'border-red-400 bg-red-50/40' : 'border-slate-200'
                     }`}
@@ -348,7 +356,7 @@ export function NewRequestView({
 
                 <div>
                   <label htmlFor="ext-cost" className="mb-1 block text-xs font-medium text-slate-700">
-                    Estimated Cost (INR) {missingFieldSet.has('estimatedCostInr') && <span className="text-red-700">*</span>}
+                    {t('field.estimated_cost')} {missingFieldSet.has('estimatedCostInr') && <span className="text-red-700">*</span>}
                   </label>
                   <input
                     id="ext-cost"
@@ -358,7 +366,7 @@ export function NewRequestView({
                     onChange={(e) =>
                       updateField('estimatedCostInr', e.target.value === '' ? null : Number(e.target.value))
                     }
-                    placeholder="e.g. 195000"
+                    placeholder={t('field.placeholder_cost')}
                     className={`w-full rounded-lg border px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-blue-700 focus:outline-none ${
                       missingFieldSet.has('estimatedCostInr') ? 'border-red-400 bg-red-50/40' : 'border-slate-200'
                     }`}
@@ -367,7 +375,7 @@ export function NewRequestView({
 
                 <div>
                   <label htmlFor="ext-qty" className="mb-1 block text-xs font-medium text-slate-700">
-                    Quantity {missingFieldSet.has('quantity') && <span className="text-red-700">*</span>}
+                    {t('field.quantity')} {missingFieldSet.has('quantity') && <span className="text-red-700">*</span>}
                   </label>
                   <input
                     id="ext-qty"
@@ -377,7 +385,7 @@ export function NewRequestView({
                     onChange={(e) =>
                       updateField('quantity', e.target.value === '' ? null : Number(e.target.value))
                     }
-                    placeholder="e.g. 10"
+                    placeholder={t('field.placeholder_quantity')}
                     className={`w-full rounded-lg border px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-blue-700 focus:outline-none ${
                       missingFieldSet.has('quantity') ? 'border-red-400 bg-red-50/40' : 'border-slate-200'
                     }`}
@@ -386,14 +394,14 @@ export function NewRequestView({
 
                 <div>
                   <label htmlFor="ext-vendor" className="mb-1 block text-xs font-medium text-slate-700">
-                    Vendor Name {missingFieldSet.has('vendorName') && <span className="text-red-700">*</span>}
+                    {t('field.vendor')} {missingFieldSet.has('vendorName') && <span className="text-red-700">*</span>}
                   </label>
                   <input
                     id="ext-vendor"
                     type="text"
                     value={details.vendorName}
                     onChange={(e) => updateField('vendorName', e.target.value)}
-                    placeholder="e.g. WorkNest Interiors"
+                    placeholder={t('field.placeholder_vendor')}
                     className={`w-full rounded-lg border px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none ${
                       missingFieldSet.has('vendorName') ? 'border-red-400 bg-red-50/40' : 'border-slate-200'
                     }`}
@@ -402,7 +410,7 @@ export function NewRequestView({
 
                 <div>
                   <label htmlFor="ext-date" className="mb-1 block text-xs font-medium text-slate-700">
-                    Needed-by Date {missingFieldSet.has('neededByDate') && <span className="text-red-700">*</span>}
+                    {t('field.needed_by')} {missingFieldSet.has('neededByDate') && <span className="text-red-700">*</span>}
                   </label>
                   <input
                     id="ext-date"
@@ -417,7 +425,7 @@ export function NewRequestView({
 
                 <div>
                   <label htmlFor="ext-category" className="mb-1 block text-xs font-medium text-slate-700">
-                    Category
+                    {t('field.category')}
                   </label>
                   <select
                     id="ext-category"
@@ -435,7 +443,7 @@ export function NewRequestView({
 
                 <div>
                   <label htmlFor="ext-priority" className="mb-1 block text-xs font-medium text-slate-700">
-                    Priority
+                    {t('field.priority')}
                   </label>
                   <select
                     id="ext-priority"
@@ -454,14 +462,14 @@ export function NewRequestView({
                 {details.priority === 'critical' && (
                   <div className="sm:col-span-2">
                     <label htmlFor="ext-urgency" className="mb-1 block text-xs font-medium text-slate-700">
-                      Urgency Justification {missingFieldSet.has('urgencyReason') && <span className="text-red-700">*</span>}
+                      {t('field.urgency')} {missingFieldSet.has('urgencyReason') && <span className="text-red-700">*</span>}
                     </label>
                     <input
                       id="ext-urgency"
                       type="text"
                       value={details.urgencyReason}
                       onChange={(e) => updateField('urgencyReason', e.target.value)}
-                      placeholder="Explain operational impact if delayed"
+                      placeholder={t('field.placeholder_urgency')}
                       className={`w-full rounded-lg border px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none ${
                         missingFieldSet.has('urgencyReason') ? 'border-red-400 bg-red-50/40' : 'border-slate-200'
                       }`}
@@ -471,14 +479,14 @@ export function NewRequestView({
 
                 <div className="sm:col-span-2">
                   <label htmlFor="ext-just" className="mb-1 block text-xs font-medium text-slate-700">
-                    Business Justification {missingFieldSet.has('businessJustification') && <span className="text-red-700">*</span>}
+                    {t('field.justification')} {missingFieldSet.has('businessJustification') && <span className="text-red-700">*</span>}
                   </label>
                   <textarea
                     id="ext-just"
                     rows={2}
                     value={details.businessJustification}
                     onChange={(e) => updateField('businessJustification', e.target.value)}
-                    placeholder="Concise reason for this spend or capacity request..."
+                    placeholder={t('field.placeholder_justification')}
                     className={`w-full rounded-lg border px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none ${
                       missingFieldSet.has('businessJustification') ? 'border-red-400 bg-red-50/40' : 'border-slate-200'
                     }`}
@@ -494,7 +502,7 @@ export function NewRequestView({
                     className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-700"
                   />
                   <label htmlFor="ext-sensitive" className="text-xs text-slate-700">
-                    Touches sensitive data, production credentials, or external security audit (POL-SEC-05)
+                    {t('field.sensitive')}
                   </label>
                 </div>
               </div>
@@ -679,6 +687,27 @@ export function NewRequestView({
                       {submitError}
                     </div>
                   )}
+                  {requiresEscalationNote && (
+                    <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                      <label
+                        htmlFor="critical-escalation-note"
+                        className="block text-xs font-semibold text-amber-900"
+                      >
+                        POL-PRI-07 escalation note required
+                      </label>
+                      <p className="mt-1 text-[11px] text-amber-800">
+                        This requestor has submitted more than 2 Critical requests in 7 days.
+                        Explain why this override is operationally necessary.
+                      </p>
+                      <textarea
+                        id="critical-escalation-note"
+                        rows={2}
+                        value={escalationNote}
+                        onChange={(event) => setEscalationNote(event.target.value)}
+                        className="mt-2 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs"
+                      />
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <span className="text-xs text-slate-500">
                       Financial commitments and sensitive requests keep human sign-off gates.
@@ -686,7 +715,11 @@ export function NewRequestView({
                     <button
                       type="button"
                       onClick={handleSubmit}
-                      disabled={isSubmitting || !completeness?.isComplete}
+                      disabled={
+                        isSubmitting ||
+                        !completeness?.isComplete ||
+                        (requiresEscalationNote && escalationNote.trim().length < 10)
+                      }
                       className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 whitespace-nowrap shrink-0"
                     >
                       {isSubmitting ? (
@@ -694,7 +727,7 @@ export function NewRequestView({
                       ) : (
                         <Send className="h-3.5 w-3.5" />
                       )}
-                      <span>{isSubmitting ? 'Submitting...' : 'Submit Workflow'}</span>
+                      <span>{isSubmitting ? t('field.submitting') : t('field.submit')}</span>
                     </button>
                   </div>
                 </div>

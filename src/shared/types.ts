@@ -46,7 +46,9 @@ export type AuditActionType =
   | 'acknowledgement_sent'
   | 'availability_changed'
   | 'policy_updated'
-  | 'sla_timeout_simulated';
+  | 'sla_timeout_simulated'
+  | 'critical_override'
+  | 'contact_redacted';
 
 export type WorkspaceRoleMode = 'admin_auditor' | 'requestor' | 'approver';
 
@@ -109,6 +111,7 @@ export interface ExtractedRequestDetails {
   department: string;
   requestorName: string;
   requestorEmail: string;
+  requestorPhone?: string;
   estimatedCostInr: number | null;
   quantity: number | null;
   vendorName: string;
@@ -173,6 +176,9 @@ export interface WorkflowStep {
   completedAt?: string;
   decisionNote?: string;
   escalationPath: string;
+  parallelGroupId?: string;
+  parallelBranch?: 'security' | 'finance';
+  parallelCriticalPathHoursSaved?: number;
 }
 
 export interface NotificationRecord {
@@ -224,6 +230,10 @@ export interface WorkflowRequest {
   fastTrackReason?: string;
   pendingQuestion?: string;
   acknowledgementsSent: number;
+  budgetReserved?: boolean;
+  criticalEscalationNote?: string;
+  privacyRedacted?: boolean;
+  redactedAt?: string;
 }
 
 export interface BottleneckInsight {
@@ -289,6 +299,31 @@ export interface AppStatePayload {
   vendors: VendorRecord[];
   metrics: ProcessMetrics;
   appliedFixIds: string[];
+  autoRedactContact: boolean;
+}
+
+export interface PolicyThresholds {
+  deptCap?: number;
+  executiveCap?: number;
+  fastTrackLimit?: number;
+}
+
+export interface PolicyWhatIfChange {
+  code: string;
+  title: string;
+  currentPath: string[];
+  simulatedPath: string[];
+  changeType: 'executive_to_finance' | 'fast_track' | 'route_changed';
+  hoursSaved: number;
+}
+
+export interface PolicyWhatIfResult {
+  executiveDropped: number;
+  fastTracked: number;
+  netHoursSaved: number;
+  currentBottleneckCount: number;
+  simulatedBottleneckCount: number;
+  changedRequests: PolicyWhatIfChange[];
 }
 
 export type WorkflowActionType =
