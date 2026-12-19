@@ -30,8 +30,8 @@ interface OverviewViewProps {
 
 const STATUS_COLORS = {
   Pending: '#F5B800',
-  'In Review': '#92A9E1',
-  Approved: '#2A2A2A',
+  'In Review': '#0078D4',
+  Approved: '#1F1F1F',
   Rejected: '#B42318',
 } as const;
 
@@ -222,7 +222,7 @@ export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewPr
             aria-label={`${approvalRate}% approval rate`}
             className="relative h-28 w-28 shrink-0 rounded-full p-3"
             style={{
-              background: `conic-gradient(#92A9E1 0 ${approvalRate}%, #EDE9DF ${approvalRate}% 100%)`,
+              background: `conic-gradient(#0078D4 0 ${approvalRate}%, #F9F9F9 ${approvalRate}% 100%)`,
             }}
           >
             <div className="flex h-full w-full items-center justify-center rounded-full bg-white">
@@ -338,27 +338,27 @@ export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewPr
                   layout="vertical"
                   margin={{ top: 8, right: 16, left: 4, bottom: 4 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#D9D5CB" />
+                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#E5E5E5" />
                   <XAxis
                     type="number"
                     allowDecimals={false}
-                    tick={{ fontSize: 12, fill: '#777B83' }}
-                    axisLine={{ stroke: '#D9D5CB' }}
+                    tick={{ fontSize: 12, fill: '#8A8A8A' }}
+                    axisLine={{ stroke: '#E5E5E5' }}
                     tickLine={false}
                   />
                   <YAxis
                     type="category"
                     dataKey="priority"
                     width={64}
-                    tick={{ fontSize: 12, fill: '#5F6368', fontWeight: 500 }}
+                    tick={{ fontSize: 12, fill: '#616161', fontWeight: 500 }}
                     axisLine={false}
                     tickLine={false}
                   />
                   <Tooltip
-                    cursor={{ fill: '#F4F1E8' }}
+                    cursor={{ fill: '#F3F3F3' }}
                     contentStyle={{
                       backgroundColor: '#ffffff',
-                      borderColor: '#D9D5CB',
+                      borderColor: '#E5E5E5',
                       borderRadius: '0.5rem',
                       fontSize: '12px',
                     }}
@@ -399,7 +399,7 @@ export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewPr
                   <Tooltip
                     contentStyle={{
                       backgroundColor: '#ffffff',
-                      borderColor: '#D9D5CB',
+                      borderColor: '#E5E5E5',
                       borderRadius: '0.5rem',
                       fontSize: '12px',
                     }}
@@ -425,15 +425,15 @@ export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewPr
             <div className="h-[clamp(235px,27vh,300px)] w-full min-w-0">
               <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                 <LineChart data={approvalTrendData} margin={{ top: 8, right: 16, left: 0, bottom: 4 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#D9D5CB" />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E5E5" />
                   <XAxis
                     dataKey="code"
-                    tick={{ fontSize: 12, fill: '#777B83' }}
-                    axisLine={{ stroke: '#D9D5CB' }}
+                    tick={{ fontSize: 12, fill: '#8A8A8A' }}
+                    axisLine={{ stroke: '#E5E5E5' }}
                     tickLine={false}
                   />
                   <YAxis
-                    tick={{ fontSize: 12, fill: '#777B83' }}
+                    tick={{ fontSize: 12, fill: '#8A8A8A' }}
                     axisLine={false}
                     tickLine={false}
                     unit="h"
@@ -441,7 +441,7 @@ export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewPr
                   <Tooltip
                     contentStyle={{
                       backgroundColor: '#ffffff',
-                      borderColor: '#D9D5CB',
+                      borderColor: '#E5E5E5',
                       borderRadius: '0.5rem',
                       fontSize: '12px',
                     }}
@@ -450,17 +450,17 @@ export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewPr
                   <Line
                     type="monotone"
                     dataKey="Manual Baseline (h)"
-                    stroke="#777B83"
+                    stroke="#8A8A8A"
                     strokeWidth={2}
                     strokeDasharray="4 4"
-                    dot={{ r: 3, fill: '#777B83' }}
+                    dot={{ r: 3, fill: '#8A8A8A' }}
                   />
                   <Line
                     type="monotone"
                     dataKey="Actual Time (h)"
-                    stroke="#92A9E1"
+                    stroke="#0078D4"
                     strokeWidth={2.5}
-                    dot={{ r: 4, fill: '#92A9E1' }}
+                    dot={{ r: 4, fill: '#0078D4' }}
                     activeDot={{ r: 6 }}
                   />
                 </LineChart>
@@ -477,25 +477,25 @@ export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewPr
             <div className="h-[clamp(235px,27vh,300px)] w-full min-w-0">
               <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                 <BarChart data={departmentSpendData} margin={{ top: 8, right: 16, left: 4, bottom: 4 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#D9D5CB" />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E5E5" />
                   <XAxis
                     dataKey="department"
-                    tick={{ fontSize: 11, fill: '#5F6368' }}
-                    axisLine={{ stroke: '#D9D5CB' }}
+                    tick={{ fontSize: 11, fill: '#616161' }}
+                    axisLine={{ stroke: '#E5E5E5' }}
                     tickLine={false}
                   />
                   <YAxis
                     tickFormatter={formatCompactInr}
-                    tick={{ fontSize: 12, fill: '#777B83' }}
+                    tick={{ fontSize: 12, fill: '#8A8A8A' }}
                     axisLine={false}
                     tickLine={false}
                   />
                   <Tooltip
                     formatter={(value) => [formatInr(Number(value ?? 0)), 'Requested Amount']}
-                    cursor={{ fill: '#F4F1E8' }}
+                    cursor={{ fill: '#F3F3F3' }}
                     contentStyle={{
                       backgroundColor: '#ffffff',
-                      borderColor: '#D9D5CB',
+                      borderColor: '#E5E5E5',
                       borderRadius: '0.5rem',
                       fontSize: '12px',
                     }}
@@ -504,7 +504,7 @@ export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewPr
                   <Bar
                     dataKey="amountInr"
                     name="Requested Amount (INR)"
-                    fill="#92A9E1"
+                    fill="#0078D4"
                     radius={[4, 4, 0, 0]}
                   />
                 </BarChart>

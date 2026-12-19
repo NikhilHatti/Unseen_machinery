@@ -407,14 +407,14 @@ export function PoliciesTeamView({
                   layout="vertical"
                   margin={{ top: 4, right: 20, bottom: 4, left: 8 }}
                 >
-                  <CartesianGrid horizontal={false} stroke="#D9D5CB" />
+                  <CartesianGrid horizontal={false} stroke="#E5E5E5" />
                   <XAxis
                     type="number"
                     domain={[0, budgetChartMax]}
                     axisLine={false}
                     tickLine={false}
                     tickFormatter={(value) => `₹${Math.round(Number(value) / 1000)}k`}
-                    tick={{ fill: '#777B83', fontSize: 10 }}
+                    tick={{ fill: '#8A8A8A', fontSize: 10 }}
                   />
                   <YAxis
                     type="category"
@@ -422,14 +422,14 @@ export function PoliciesTeamView({
                     axisLine={false}
                     tickLine={false}
                     width={94}
-                    tick={{ fill: '#5F6368', fontSize: 11 }}
+                    tick={{ fill: '#616161', fontSize: 11 }}
                   />
                   <Tooltip
-                    cursor={{ fill: '#F4F1E8' }}
+                    cursor={{ fill: '#F3F3F3' }}
                     formatter={(value) => [formatInr(Number(value)), '']}
                     contentStyle={{
                       borderRadius: 8,
-                      borderColor: '#D9D5CB',
+                      borderColor: '#E5E5E5',
                       fontSize: 12,
                     }}
                   />
@@ -442,7 +442,7 @@ export function PoliciesTeamView({
                     dataKey="spent"
                     name="Spent"
                     stackId="budget"
-                    fill="#92A9E1"
+                    fill="#0078D4"
                     isAnimationActive={!prefersReducedMotion()}
                   />
                   <Bar
@@ -456,14 +456,14 @@ export function PoliciesTeamView({
                     dataKey="remaining"
                     name="Remaining"
                     stackId="budget"
-                    fill="#D9D5CB"
+                    fill="#E5E5E5"
                     radius={[0, 5, 5, 0]}
                     isAnimationActive={!prefersReducedMotion()}
                   />
                   {inspectedThreshold && (
                     <ReferenceLine
                       x={inspectedThreshold}
-                      stroke="#2A2A2A"
+                      stroke="#1F1F1F"
                       strokeDasharray="4 4"
                       label={{
                         value: `Threshold ${formatInr(inspectedThreshold)}`,

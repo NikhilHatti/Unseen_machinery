@@ -18,6 +18,7 @@ import { AuditLogsView } from './components/AuditLogsView';
 import { PoliciesTeamView } from './components/PoliciesTeamView';
 import { InsightsView } from './components/InsightsView';
 import { ComplianceReportModal } from './components/ComplianceReportModal';
+import CausticsBackground from './components/kokonutui/caustics-background';
 import { LanguageProvider } from './i18n';
 
 const SECTION_TITLES: Record<NavSection, string> = {
@@ -340,7 +341,7 @@ function AppContent() {
   const visibleActiveCount = visibleRequests.filter((r) => r.status === 'in_review').length;
 
   return (
-    <div className="flex h-screen overflow-hidden bg-slate-50 text-slate-900 print:h-auto print:overflow-visible">
+    <div className="flex h-screen overflow-hidden bg-slate-50/85 text-slate-900 backdrop-blur-[1px] print:h-auto print:overflow-visible">
       <Sidebar
         activeSection={activeSection}
         onSelect={handleNavigate}
@@ -546,7 +547,18 @@ function AppContent() {
 export default function App() {
   return (
     <LanguageProvider>
-      <AppContent />
+      <div className="relative isolate min-h-screen">
+        <CausticsBackground
+          title=""
+          interactive
+          className="fixed inset-0 h-screen min-h-screen opacity-70"
+        >
+          {null}
+        </CausticsBackground>
+        <div className="relative z-10 min-h-screen">
+          <AppContent />
+        </div>
+      </div>
     </LanguageProvider>
   );
 }

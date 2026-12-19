@@ -121,8 +121,8 @@ export function WorkflowDetailView({
       if (!target) return;
       timeline
         .to(target, {
-          backgroundColor: '#EEF1FB',
-          boxShadow: '0 0 0 3px rgba(146,169,225,.16)',
+          backgroundColor: '#E8F3FF',
+          boxShadow: '0 0 0 3px rgba(0,120,212,.16)',
           duration: 0.34,
         })
         .to(target, {
@@ -140,8 +140,8 @@ export function WorkflowDetailView({
     const policyRows = root.querySelectorAll('[data-policy-id]');
     if (policyRows.length > 0) {
       timeline.to(policyRows, {
-        backgroundColor: '#EEF1FB',
-        boxShadow: '0 0 0 3px rgba(146,169,225,.14)',
+        backgroundColor: '#E8F3FF',
+        boxShadow: '0 0 0 3px rgba(0,120,212,.14)',
         duration: 0.32,
         stagger: 0.11,
       });

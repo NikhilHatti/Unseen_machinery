@@ -51,14 +51,14 @@ function FlowConnector({ active = false }: { active?: boolean }) {
         ref={pathRef}
         d="M2 12 H38"
         fill="none"
-        stroke={active ? '#92A9E1' : '#777B83'}
+        stroke={active ? '#0078D4' : '#8A8A8A'}
         strokeWidth="1.5"
         strokeLinecap="round"
       />
       <path
         d="M34 8 L39 12 L34 16"
         fill="none"
-        stroke={active ? '#92A9E1' : '#777B83'}
+        stroke={active ? '#0078D4' : '#8A8A8A'}
         strokeWidth="1.5"
         strokeLinecap="round"
         strokeLinejoin="round"
@@ -90,7 +90,7 @@ function BackupConnector({ active }: { active: boolean }) {
         ref={pathRef}
         d="M28 1 V20"
         fill="none"
-        stroke={active ? '#B54708' : '#777B83'}
+        stroke={active ? '#B54708' : '#8A8A8A'}
         strokeWidth="1.5"
         strokeDasharray="6 5"
         strokeLinecap="round"
