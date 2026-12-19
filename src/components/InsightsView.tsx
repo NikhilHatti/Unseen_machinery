@@ -101,11 +101,11 @@ export function InsightsView({
     Number((metrics.avgActualHours - projectedReductionHours * 0.45).toFixed(1))
   );
   const comparisonData = [
-    { name: 'Legacy Baseline', hours: metrics.avgBaselineHours, fill: '#667085' },
+    { name: 'Legacy Baseline', hours: metrics.avgBaselineHours, fill: '#777B83' },
     {
       name: 'Current FlowLedger',
       hours: metrics.avgActualHours,
-      fill: '#2D3A8C',
+      fill: '#92A9E1',
     },
     {
       name: 'Projected Fixes',
@@ -198,12 +198,12 @@ export function InsightsView({
               layout="vertical"
               margin={{ top: 4, right: 18, bottom: 4, left: 8 }}
             >
-              <CartesianGrid horizontal={false} stroke="#e2e8f0" />
+              <CartesianGrid horizontal={false} stroke="#D9D5CB" />
               <XAxis
                 type="number"
                 axisLine={false}
                 tickLine={false}
-                tick={{ fill: '#64748b', fontSize: 11 }}
+                tick={{ fill: '#777B83', fontSize: 11 }}
                 unit="h"
               />
               <YAxis
@@ -212,14 +212,14 @@ export function InsightsView({
                 axisLine={false}
                 tickLine={false}
                 width={126}
-                tick={{ fill: '#334155', fontSize: 11 }}
+                tick={{ fill: '#5F6368', fontSize: 11 }}
               />
               <Tooltip
-                cursor={{ fill: '#f8fafc' }}
+                cursor={{ fill: '#F4F1E8' }}
                 formatter={(value) => [`${Number(value)}h`, 'Cycle time']}
                 contentStyle={{
                   borderRadius: 8,
-                  borderColor: '#e2e8f0',
+                  borderColor: '#D9D5CB',
                   fontSize: 12,
                 }}
               />
@@ -452,12 +452,12 @@ export function InsightsView({
                 layout="vertical"
                 margin={{ top: 4, right: 20, bottom: 4, left: 8 }}
               >
-                <CartesianGrid horizontal={false} stroke="#e2e8f0" />
+                <CartesianGrid horizontal={false} stroke="#D9D5CB" />
                 <XAxis
                   type="number"
                   axisLine={false}
                   tickLine={false}
-                  tick={{ fill: '#64748b', fontSize: 11 }}
+                  tick={{ fill: '#777B83', fontSize: 11 }}
                   unit="h"
                 />
                 <YAxis
@@ -466,35 +466,35 @@ export function InsightsView({
                   axisLine={false}
                   tickLine={false}
                   width={132}
-                  tick={{ fill: '#334155', fontSize: 11 }}
+                  tick={{ fill: '#5F6368', fontSize: 11 }}
                 />
                 <Tooltip
-                  cursor={{ fill: '#f8fafc' }}
+                  cursor={{ fill: '#F4F1E8' }}
                   formatter={(value) => [`${Number(value)}h`, '']}
                   contentStyle={{
                     borderRadius: 8,
-                    borderColor: '#e2e8f0',
+                    borderColor: '#D9D5CB',
                     fontSize: 12,
                   }}
                 />
                 <Bar
                   dataKey="avgHours"
                   name="Stage Dwell"
-                  fill="#2D3A8C"
+                  fill="#92A9E1"
                   radius={[0, 5, 5, 0]}
                   isAnimationActive={!prefersReducedMotion()}
                 />
                 <Bar
                   dataKey="slaHours"
                   name="SLA Target"
-                  fill="#D9E1EA"
+                  fill="#D9D5CB"
                   radius={[0, 5, 5, 0]}
                   isAnimationActive={!prefersReducedMotion()}
                 />
                 <ReferenceLine
                   x={averageSlaHours}
                   className="sla-reference"
-                  stroke="#101828"
+                  stroke="#2A2A2A"
                   strokeDasharray="4 4"
                   label={{
                     value: `Avg SLA ${averageSlaHours}h`,

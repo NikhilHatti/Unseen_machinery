@@ -18,7 +18,9 @@ import {
 import type { AppStatePayload, WorkflowRequest, WorkflowStatus } from '../shared/types';
 import { formatInr } from '../shared/workflowEngine';
 import type { NavSection } from './Sidebar';
-import { animateCount, animateDelta, animateEntrance } from './motion';
+import { animateCount, animateDelta } from './motion';
+import { useI18n } from '../i18n';
+import { PRIORITY_META, WORKFLOW_STATUS_META } from './formatters';
 
 interface OverviewViewProps {
   data: AppStatePayload;
@@ -27,10 +29,10 @@ interface OverviewViewProps {
 }
 
 const STATUS_COLORS = {
-  Pending: '#f59e0b',
-  'In Review': '#3b82f6',
-  Approved: '#10b981',
-  Rejected: '#ef4444',
+  Pending: '#F5B800',
+  'In Review': '#92A9E1',
+  Approved: '#2A2A2A',
+  Rejected: '#B42318',
 } as const;
 
 type StatusBucket = keyof typeof STATUS_COLORS;
@@ -64,9 +66,21 @@ function CountUp({ value, decimals = 0 }: { value: number; decimals?: number }) 
   return <>{decimals > 0 ? display.toFixed(decimals) : Math.round(display).toLocaleString('en-IN')}</>;
 }
 
-export function OverviewView({ data, onNavigate }: OverviewViewProps) {
+export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewProps) {
   const { metrics, requests } = data;
+  const { workflowStatus } = useI18n();
   const topBottleneck = metrics.bottlenecks[0];
+  const queuePreview = requests.slice(0, 5);
+  const approvalRate =
+    metrics.totalRequests > 0
+      ? Math.round((metrics.approvedCount / metrics.totalRequests) * 100)
+      : 0;
+  const todayLabel = new Intl.DateTimeFormat('en-IN', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(new Date());
   const deltaRef = useRef<HTMLSpanElement>(null);
   const previousApprovedRef = useRef(metrics.approvedCount);
   const previousFixCountRef = useRef(data.appliedFixIds.length);
@@ -167,12 +181,65 @@ export function OverviewView({ data, onNavigate }: OverviewViewProps) {
 
   return (
     <div className="w-full min-w-0 space-y-5">
-      {/* Two-column layout: Left KPI column (~26%) + Right 2x2 Charts (~74%) */}
-      <div className="grid w-full min-w-0 grid-cols-1 gap-5 lg:grid-cols-[clamp(240px,26%,340px)_minmax(0,1fr)] lg:items-stretch">
+      {/* Reference-inspired dashboard header and workflow health gauge */}
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_260px]">
+        <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-6 sm:p-7">
+          <div
+            aria-hidden="true"
+            className="absolute -right-16 -top-20 h-52 w-52 rounded-full bg-blue-50"
+          />
+          <div className="relative">
+            <div className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">
+              FlowLedger command center
+            </div>
+            <h2 className="mt-3 text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
+              Good Morning, FlowLedger
+            </h2>
+            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
+              Keep every request visible, every approval explainable, and every bottleneck actionable.
+            </p>
+            <div className="mt-5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5">
+                {todayLabel}
+              </span>
+              <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5">
+                {metrics.activeCount} active workflows
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-5 rounded-2xl border border-slate-200 bg-white p-5">
+          <div>
+            <div className="text-xs font-medium text-slate-500">Workflow health</div>
+            <div className="mt-1 text-sm font-semibold text-slate-900">Approval rate</div>
+            <div className="mt-3 text-xs text-slate-500">
+              {metrics.approvedCount} of {metrics.totalRequests} closed
+            </div>
+          </div>
+          <div
+            role="img"
+            aria-label={`${approvalRate}% approval rate`}
+            className="relative h-28 w-28 shrink-0 rounded-full p-3"
+            style={{
+              background: `conic-gradient(#92A9E1 0 ${approvalRate}%, #EDE9DF ${approvalRate}% 100%)`,
+            }}
+          >
+            <div className="flex h-full w-full items-center justify-center rounded-full bg-white">
+              <span className="font-mono text-2xl font-semibold tabular-nums text-slate-900">
+                {approvalRate}%
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* KPI strip + full-width analytics */}
+      <div className="grid w-full min-w-0 grid-cols-1 gap-5">
         {/* Left Column: 4 Vertically Stacked KPI Cards */}
         <section
           aria-label="Operational metrics"
-          className="grid w-full min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 lg:h-full lg:grid-cols-1 lg:grid-rows-4"
+          className="grid w-full min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
         >
           <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-sm">
             <div className="text-xs font-medium text-slate-500">Approval Time Saved</div>
@@ -271,27 +338,27 @@ export function OverviewView({ data, onNavigate }: OverviewViewProps) {
                   layout="vertical"
                   margin={{ top: 8, right: 16, left: 4, bottom: 4 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#e2e8f0" />
+                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#D9D5CB" />
                   <XAxis
                     type="number"
                     allowDecimals={false}
-                    tick={{ fontSize: 12, fill: '#64748b' }}
-                    axisLine={{ stroke: '#cbd5e1' }}
+                    tick={{ fontSize: 12, fill: '#777B83' }}
+                    axisLine={{ stroke: '#D9D5CB' }}
                     tickLine={false}
                   />
                   <YAxis
                     type="category"
                     dataKey="priority"
                     width={64}
-                    tick={{ fontSize: 12, fill: '#334155', fontWeight: 500 }}
+                    tick={{ fontSize: 12, fill: '#5F6368', fontWeight: 500 }}
                     axisLine={false}
                     tickLine={false}
                   />
                   <Tooltip
-                    cursor={{ fill: '#f1f5f9' }}
+                    cursor={{ fill: '#F4F1E8' }}
                     contentStyle={{
                       backgroundColor: '#ffffff',
-                      borderColor: '#e2e8f0',
+                      borderColor: '#D9D5CB',
                       borderRadius: '0.5rem',
                       fontSize: '12px',
                     }}
@@ -332,7 +399,7 @@ export function OverviewView({ data, onNavigate }: OverviewViewProps) {
                   <Tooltip
                     contentStyle={{
                       backgroundColor: '#ffffff',
-                      borderColor: '#e2e8f0',
+                      borderColor: '#D9D5CB',
                       borderRadius: '0.5rem',
                       fontSize: '12px',
                     }}
@@ -358,15 +425,15 @@ export function OverviewView({ data, onNavigate }: OverviewViewProps) {
             <div className="h-[clamp(235px,27vh,300px)] w-full min-w-0">
               <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                 <LineChart data={approvalTrendData} margin={{ top: 8, right: 16, left: 0, bottom: 4 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#D9D5CB" />
                   <XAxis
                     dataKey="code"
-                    tick={{ fontSize: 12, fill: '#64748b' }}
-                    axisLine={{ stroke: '#cbd5e1' }}
+                    tick={{ fontSize: 12, fill: '#777B83' }}
+                    axisLine={{ stroke: '#D9D5CB' }}
                     tickLine={false}
                   />
                   <YAxis
-                    tick={{ fontSize: 12, fill: '#64748b' }}
+                    tick={{ fontSize: 12, fill: '#777B83' }}
                     axisLine={false}
                     tickLine={false}
                     unit="h"
@@ -374,7 +441,7 @@ export function OverviewView({ data, onNavigate }: OverviewViewProps) {
                   <Tooltip
                     contentStyle={{
                       backgroundColor: '#ffffff',
-                      borderColor: '#e2e8f0',
+                      borderColor: '#D9D5CB',
                       borderRadius: '0.5rem',
                       fontSize: '12px',
                     }}
@@ -383,17 +450,17 @@ export function OverviewView({ data, onNavigate }: OverviewViewProps) {
                   <Line
                     type="monotone"
                     dataKey="Manual Baseline (h)"
-                    stroke="#94a3b8"
+                    stroke="#777B83"
                     strokeWidth={2}
                     strokeDasharray="4 4"
-                    dot={{ r: 3, fill: '#94a3b8' }}
+                    dot={{ r: 3, fill: '#777B83' }}
                   />
                   <Line
                     type="monotone"
                     dataKey="Actual Time (h)"
-                    stroke="#2563eb"
+                    stroke="#92A9E1"
                     strokeWidth={2.5}
-                    dot={{ r: 4, fill: '#2563eb' }}
+                    dot={{ r: 4, fill: '#92A9E1' }}
                     activeDot={{ r: 6 }}
                   />
                 </LineChart>
@@ -410,25 +477,25 @@ export function OverviewView({ data, onNavigate }: OverviewViewProps) {
             <div className="h-[clamp(235px,27vh,300px)] w-full min-w-0">
               <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                 <BarChart data={departmentSpendData} margin={{ top: 8, right: 16, left: 4, bottom: 4 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#D9D5CB" />
                   <XAxis
                     dataKey="department"
-                    tick={{ fontSize: 11, fill: '#334155' }}
-                    axisLine={{ stroke: '#cbd5e1' }}
+                    tick={{ fontSize: 11, fill: '#5F6368' }}
+                    axisLine={{ stroke: '#D9D5CB' }}
                     tickLine={false}
                   />
                   <YAxis
                     tickFormatter={formatCompactInr}
-                    tick={{ fontSize: 12, fill: '#64748b' }}
+                    tick={{ fontSize: 12, fill: '#777B83' }}
                     axisLine={false}
                     tickLine={false}
                   />
                   <Tooltip
                     formatter={(value) => [formatInr(Number(value ?? 0)), 'Requested Amount']}
-                    cursor={{ fill: '#f1f5f9' }}
+                    cursor={{ fill: '#F4F1E8' }}
                     contentStyle={{
                       backgroundColor: '#ffffff',
-                      borderColor: '#e2e8f0',
+                      borderColor: '#D9D5CB',
                       borderRadius: '0.5rem',
                       fontSize: '12px',
                     }}
@@ -437,7 +504,7 @@ export function OverviewView({ data, onNavigate }: OverviewViewProps) {
                   <Bar
                     dataKey="amountInr"
                     name="Requested Amount (INR)"
-                    fill="#0ea5e9"
+                    fill="#92A9E1"
                     radius={[4, 4, 0, 0]}
                   />
                 </BarChart>
@@ -447,6 +514,80 @@ export function OverviewView({ data, onNavigate }: OverviewViewProps) {
         </div>
         </section>
       </div>
+
+      {/* Reference-inspired request schedule / queue table */}
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">Upcoming Workflow Schedule</h2>
+            <p className="text-xs text-slate-500">Live priority queue with holder and amount visibility.</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('workflows')}
+            className="text-xs font-semibold text-blue-700 hover:underline"
+          >
+            View all workflows
+          </button>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-100 bg-slate-50/70 text-xs font-medium text-slate-500">
+                <th className="px-5 py-3">Request</th>
+                <th className="px-4 py-3">Priority</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Current Holder</th>
+                <th className="px-5 py-3 text-right">Amount</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {queuePreview.map((request) => {
+                const waitingStep = request.steps.find(
+                  (step) =>
+                    step.status === 'waiting_human' || step.status === 'info_requested'
+                );
+                const priorityMeta = PRIORITY_META[request.extracted.priority];
+                const statusMeta = WORKFLOW_STATUS_META[request.status];
+                return (
+                  <tr
+                    key={request.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onOpenRequest?.(request)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        onOpenRequest?.(request);
+                      }
+                    }}
+                    className="cursor-pointer transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-700"
+                  >
+                    <td className="px-5 py-3.5">
+                      <div className="font-medium text-slate-900">{request.extracted.title}</div>
+                      <div className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-500">
+                        {request.code} · {request.extracted.department}
+                      </div>
+                    </td>
+                    <td className={`px-4 py-3.5 text-xs ${priorityMeta.colorClass}`}>
+                      {priorityMeta.label}
+                    </td>
+                    <td className={`px-4 py-3.5 text-xs ${statusMeta.colorClass}`}>
+                      {workflowStatus(request.status)}
+                    </td>
+                    <td className="px-4 py-3.5 text-xs text-slate-700">
+                      {waitingStep?.activeApproverName ?? 'Complete'}
+                    </td>
+                    <td className="px-5 py-3.5 text-right font-mono text-xs tabular-nums text-slate-900">
+                      {formatInr(request.extracted.estimatedCostInr)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       {/* Bottleneck Alert spanning full width below KPI & Charts */}
       {topBottleneck && (
