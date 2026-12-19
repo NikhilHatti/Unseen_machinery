@@ -86,12 +86,86 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+  .sidebar-scroll {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .sidebar-scroll::-webkit-scrollbar {
+    display: none;
+  }
   * {
     @apply border-border outline-ring/50;
   }
   body {
     @apply bg-background text-foreground;
   }
+}
+
+@keyframes nav-grid-pop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.16) rotate(3deg); }
+  100% { transform: scale(1); }
+}
+
+@keyframes nav-plus-rotate {
+  0% { transform: rotate(0deg) scale(1); }
+  60% { transform: rotate(90deg) scale(1.12); }
+  100% { transform: rotate(90deg) scale(1); }
+}
+
+@keyframes nav-nodes-pulse {
+  0% { transform: scale(1) translateY(0); }
+  45% { transform: scale(1.15) translateY(-1.5px); }
+  100% { transform: scale(1) translateY(0); }
+}
+
+@keyframes nav-history-spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(-360deg); }
+}
+
+@keyframes nav-shield-pulse {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.18); }
+  70% { transform: scale(0.96); }
+  100% { transform: scale(1); }
+}
+
+@keyframes nav-bars-rise {
+  0% { transform: scaleY(1) translateY(0); }
+  50% { transform: scaleY(1.18) translateY(-1.5px); }
+  100% { transform: scaleY(1) translateY(0); }
+}
+
+.group:hover .nav-icon-overview,
+.nav-icon-active .nav-icon-overview {
+  animation: nav-grid-pop 0.4s cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+
+.group:hover .nav-icon-new_request,
+.nav-icon-active .nav-icon-new_request {
+  animation: nav-plus-rotate 0.38s cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+
+.group:hover .nav-icon-workflows,
+.nav-icon-active .nav-icon-workflows {
+  animation: nav-nodes-pulse 0.42s cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+
+.group:hover .nav-icon-audit_logs,
+.nav-icon-active .nav-icon-audit_logs {
+  animation: nav-history-spin 0.55s cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+
+.group:hover .nav-icon-policies,
+.nav-icon-active .nav-icon-policies {
+  animation: nav-shield-pulse 0.45s cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+
+.group:hover .nav-icon-insights,
+.nav-icon-active .nav-icon-insights {
+  animation: nav-bars-rise 0.42s cubic-bezier(0.22, 1, 0.36, 1) 1;
 }
 
 @media (prefers-reduced-motion: reduce) {

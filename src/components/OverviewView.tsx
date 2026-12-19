@@ -1,20 +1,55 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowRight, CheckCircle2, Clock } from 'lucide-react';
-import type { AppStatePayload, WorkflowRequest } from '../shared/types';
-import { formatInr } from '../shared/workflowEngine';
+import { AlertTriangle, ArrowRight } from 'lucide-react';
 import {
-  AUDIT_ACTION_LABELS,
-  formatTimestamp,
-  PRIORITY_META,
-  WORKFLOW_STATUS_META,
-} from './formatters';
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Legend,
+  Line,
+  LineChart,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import type { AppStatePayload, WorkflowRequest, WorkflowStatus } from '../shared/types';
+import { formatInr } from '../shared/workflowEngine';
 import type { NavSection } from './Sidebar';
 import { animateCount, animateDelta, animateEntrance } from './motion';
 
 interface OverviewViewProps {
   data: AppStatePayload;
-  onOpenRequest: (request: WorkflowRequest) => void;
+  onOpenRequest?: (request: WorkflowRequest) => void;
   onNavigate: (section: NavSection) => void;
+}
+
+const STATUS_COLORS = {
+  Pending: '#f59e0b',
+  'In Review': '#3b82f6',
+  Approved: '#10b981',
+  Rejected: '#ef4444',
+} as const;
+
+type StatusBucket = keyof typeof STATUS_COLORS;
+
+function mapStatusBucket(status: WorkflowStatus): StatusBucket {
+  if (status === 'in_review') return 'In Review';
+  if (status === 'approved') return 'Approved';
+  if (status === 'rejected') return 'Rejected';
+  return 'Pending';
+}
+
+function formatCompactInr(value: number): string {
+  if (value >= 100000) {
+    return `₹${(value / 100000).toFixed(1)}L`;
+  }
+  if (value >= 1000) {
+    return `₹${Math.round(value / 1000)}k`;
+  }
+  return `₹${value}`;
 }
 
 function CountUp({ value, decimals = 0 }: { value: number; decimals?: number }) {
@@ -29,21 +64,13 @@ function CountUp({ value, decimals = 0 }: { value: number; decimals?: number }) 
   return <>{decimals > 0 ? display.toFixed(decimals) : Math.round(display).toLocaleString('en-IN')}</>;
 }
 
-export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewProps) {
-  const { metrics, requests, auditLogs, notifications } = data;
+export function OverviewView({ data, onNavigate }: OverviewViewProps) {
+  const { metrics, requests } = data;
   const topBottleneck = metrics.bottlenecks[0];
-  const queuePreview = requests.slice(0, 5);
-  const recentAudit = auditLogs.slice(0, 6);
-  const queueBodyRef = useRef<HTMLTableSectionElement>(null);
   const deltaRef = useRef<HTMLSpanElement>(null);
   const previousApprovedRef = useRef(metrics.approvedCount);
   const previousFixCountRef = useRef(data.appliedFixIds.length);
   const [deltaText, setDeltaText] = useState<string | null>(null);
-
-  useEffect(() => {
-    const rows = queueBodyRef.current?.querySelectorAll('tr');
-    if (rows) animateEntrance(rows, { duration: 320 });
-  }, [requests]);
 
   useEffect(() => {
     if (metrics.approvedCount > previousApprovedRef.current) {
@@ -67,85 +94,361 @@ export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewPr
     };
   }, [deltaText]);
 
+  const priorityOrder: Array<{ key: WorkflowRequest['extracted']['priority']; label: string }> = [
+    { key: 'critical', label: 'Critical' },
+    { key: 'high', label: 'High' },
+    { key: 'normal', label: 'Normal' },
+    { key: 'low', label: 'Low' },
+  ];
+
+  const priorityChartData = priorityOrder
+    .filter(({ key }) => key !== 'low' || requests.some((r) => r.extracted.priority === 'low'))
+    .map(({ key, label }) => {
+      const matching = requests.filter((r) => r.extracted.priority === key);
+      const counts: Record<StatusBucket, number> = {
+        Pending: 0,
+        'In Review': 0,
+        Approved: 0,
+        Rejected: 0,
+      };
+      for (const req of matching) {
+        counts[mapStatusBucket(req.status)] += 1;
+      }
+      return {
+        priority: label,
+        ...counts,
+      };
+    });
+
+  const statusTotals: Record<StatusBucket, number> = {
+    Pending: 0,
+    'In Review': 0,
+    Approved: 0,
+    Rejected: 0,
+  };
+  for (const req of requests) {
+    statusTotals[mapStatusBucket(req.status)] += 1;
+  }
+
+  const statusChartData = (Object.keys(STATUS_COLORS) as StatusBucket[])
+    .map((name) => ({
+      name,
+      value: statusTotals[name],
+      color: STATUS_COLORS[name],
+    }))
+    .filter((item) => item.value > 0);
+
+  const approvalTrendData = [...requests]
+    .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+    .map((req) => {
+      const actualHours = Number(
+        req.steps.reduce((sum, step) => sum + (step.actualHoursSpent || 0), 0).toFixed(1)
+      );
+      return {
+        code: req.code.replace('WF-2026-', '#'),
+        title: req.extracted.title,
+        'Actual Time (h)': actualHours,
+        'Manual Baseline (h)': req.baselineManualHours,
+      };
+    });
+
+  const departmentMap = new Map<string, number>();
+  for (const req of requests) {
+    const dept = req.extracted.department || 'Unassigned';
+    const cost = req.extracted.estimatedCostInr ?? 0;
+    departmentMap.set(dept, (departmentMap.get(dept) ?? 0) + cost);
+  }
+  const departmentSpendData = Array.from(departmentMap.entries())
+    .map(([department, amountInr]) => ({
+      department,
+      amountInr,
+    }))
+    .sort((a, b) => b.amountInr - a.amountInr);
+
   return (
-    <div className="space-y-6">
-      {/* KPI strip */}
-      <section aria-label="Operational metrics" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <div className="text-xs font-medium text-slate-500">Approval Time Saved</div>
-          <div className="mt-2 flex items-baseline gap-2.5">
-            <span className="font-mono text-2xl font-semibold tabular-nums text-slate-900">
-              <CountUp value={metrics.timeSavedPercent} />%
-            </span>
-            <span className="font-mono text-xs tabular-nums text-emerald-700">
-              {metrics.totalHoursSaved.toLocaleString('en-IN')}h saved
-            </span>
+    <div className="w-full min-w-0 space-y-5">
+      {/* Two-column layout: Left KPI column (~26%) + Right 2x2 Charts (~74%) */}
+      <div className="grid w-full min-w-0 grid-cols-1 gap-5 lg:grid-cols-[clamp(240px,26%,340px)_minmax(0,1fr)] lg:items-stretch">
+        {/* Left Column: 4 Vertically Stacked KPI Cards */}
+        <section
+          aria-label="Operational metrics"
+          className="grid w-full min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 lg:h-full lg:grid-cols-1 lg:grid-rows-4"
+        >
+          <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-sm">
+            <div className="text-xs font-medium text-slate-500">Approval Time Saved</div>
+            <div className="mt-2 flex flex-wrap items-baseline gap-2.5">
+              <span className="font-mono text-2xl font-semibold tabular-nums text-slate-900">
+                <CountUp value={metrics.timeSavedPercent} />%
+              </span>
+              <span className="font-mono text-xs tabular-nums text-emerald-700">
+                {metrics.totalHoursSaved.toLocaleString('en-IN')}h saved
+              </span>
+            </div>
+            <div className="mt-2 text-xs text-slate-500 tabular-nums">
+              {metrics.avgActualHours}h avg vs. {metrics.avgBaselineHours}h manual baseline
+            </div>
           </div>
-          <div className="mt-1.5 text-xs text-slate-500 tabular-nums">
-            {metrics.avgActualHours}h avg vs. {metrics.avgBaselineHours}h manual baseline
-          </div>
-        </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <div className="text-xs font-medium text-slate-500">Active Workflows</div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="font-mono text-2xl font-semibold tabular-nums text-slate-900">
-              <CountUp value={metrics.activeCount} />
-            </span>
-            <span className="text-xs text-slate-500 tabular-nums">
-              / {metrics.totalRequests} total
-            </span>
+          <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-sm">
+            <div className="text-xs font-medium text-slate-500">Active Workflows</div>
+            <div className="mt-2 flex flex-wrap items-baseline gap-2">
+              <span className="font-mono text-2xl font-semibold tabular-nums text-slate-900">
+                <CountUp value={metrics.activeCount} />
+              </span>
+              <span className="text-xs text-slate-500 tabular-nums">
+                / {metrics.totalRequests} total
+              </span>
+            </div>
+            <div className="mt-2 text-xs text-slate-500 tabular-nums">
+              {metrics.infoNeededCount} waiting info · {metrics.approvedCount} approved
+            </div>
           </div>
-          <div className="mt-1.5 text-xs text-slate-500 tabular-nums">
-            {metrics.infoNeededCount} waiting info · {metrics.approvedCount} approved
-          </div>
-        </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <div className="text-xs font-medium text-slate-500">Avg Clarification Loops</div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="font-mono text-2xl font-semibold tabular-nums text-slate-900">
-              <CountUp value={metrics.avgLoopsPerRequest} decimals={1} />
-            </span>
-            <span className="text-xs text-emerald-700">Target ≤ 1.0</span>
+          <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-sm">
+            <div className="text-xs font-medium text-slate-500">Avg Clarification Loops</div>
+            <div className="mt-2 flex flex-wrap items-baseline gap-2">
+              <span className="font-mono text-2xl font-semibold tabular-nums text-slate-900">
+                <CountUp value={metrics.avgLoopsPerRequest} decimals={2} />
+              </span>
+              <span className="text-xs text-emerald-700">Target ≤ 1.0</span>
+            </div>
+            <div className="mt-2 text-xs text-slate-500 tabular-nums">
+              {metrics.fastTrackedCount} fast-tracked · {metrics.backupEscalationCount} backup routed
+            </div>
           </div>
-          <div className="mt-1.5 text-xs text-slate-500 tabular-nums">
-            {metrics.fastTrackedCount} fast-tracked · {metrics.backupEscalationCount} backup routed
-          </div>
-        </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <div className="text-xs font-medium text-slate-500">Flagged Bottlenecks</div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span
-              className={`font-mono text-2xl font-semibold tabular-nums ${
-                metrics.bottlenecks.length > 0 ? 'text-red-700' : 'text-emerald-700'
-              }`}
+          <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-sm">
+            <div className="text-xs font-medium text-slate-500">Flagged Bottlenecks</div>
+            <div className="mt-2 flex flex-wrap items-baseline gap-2">
+              <span
+                className={`font-mono text-2xl font-semibold tabular-nums ${
+                  metrics.bottlenecks.length > 0 ? 'text-red-700' : 'text-emerald-700'
+                }`}
+              >
+                <CountUp value={metrics.bottlenecks.length} />
+              </span>
+              <span className="text-xs text-slate-500 tabular-nums">
+                {metrics.acknowledgementCount} notices sent
+              </span>
+            </div>
+            <div className="mt-2 text-xs text-slate-500">
+              {metrics.bottlenecks.length > 0
+                ? 'Stages exceeding SLA threshold'
+                : 'All stages operating within SLA'}
+            </div>
+          </div>
+        </section>
+
+        {/* Right Column: 2x2 Request Analytics Charts */}
+        <section className="flex w-full min-w-0 flex-col rounded-xl border border-slate-200 bg-white">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4">
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold text-slate-900">Request Analytics</h2>
+              <p className="text-xs text-slate-500">
+                Visual breakdown of workload priority, status distribution, approval cycle times, and department spend.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('workflows')}
+              className="text-xs font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0"
             >
-              <CountUp value={metrics.bottlenecks.length} />
-            </span>
-            <span className="text-xs text-slate-500 tabular-nums">
-              {metrics.acknowledgementCount} notices sent
-            </span>
+              View All Workflows
+            </button>
           </div>
-          <div className="mt-1.5 text-xs text-slate-500">
-            {metrics.bottlenecks.length > 0
-              ? 'Stages exceeding SLA threshold'
-              : 'All stages operating within SLA'}
+
+          <div className="grid flex-1 grid-cols-1 gap-4 p-5 md:grid-cols-2">
+            {/* 1. Stacked Horizontal Bar Chart - Requests by Priority */}
+            <div className="flex min-w-0 flex-col rounded-lg border border-slate-100 bg-slate-50/50 p-5 transition-all duration-200 hover:border-slate-200 hover:bg-slate-50 hover:shadow-sm">
+              <div className="mb-3">
+              <h3 className="text-sm font-semibold text-slate-900">Requests by Priority & Status</h3>
+              <p className="text-xs text-slate-500">Stacked by Pending, In Review, Approved & Rejected</p>
+            </div>
+            <div className="h-[clamp(235px,27vh,300px)] w-full min-w-0">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <BarChart
+                  data={priorityChartData}
+                  layout="vertical"
+                  margin={{ top: 8, right: 16, left: 4, bottom: 4 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#e2e8f0" />
+                  <XAxis
+                    type="number"
+                    allowDecimals={false}
+                    tick={{ fontSize: 12, fill: '#64748b' }}
+                    axisLine={{ stroke: '#cbd5e1' }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="priority"
+                    width={64}
+                    tick={{ fontSize: 12, fill: '#334155', fontWeight: 500 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    cursor={{ fill: '#f1f5f9' }}
+                    contentStyle={{
+                      backgroundColor: '#ffffff',
+                      borderColor: '#e2e8f0',
+                      borderRadius: '0.5rem',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }} />
+                  <Bar dataKey="Pending" stackId="status" fill={STATUS_COLORS.Pending} />
+                  <Bar dataKey="In Review" stackId="status" fill={STATUS_COLORS['In Review']} />
+                  <Bar dataKey="Approved" stackId="status" fill={STATUS_COLORS.Approved} />
+                  <Bar dataKey="Rejected" stackId="status" fill={STATUS_COLORS.Rejected} radius={[0, 4, 4, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          {/* 2. Donut Chart - Request Status Distribution */}
+          <div className="flex min-w-0 flex-col rounded-lg border border-slate-100 bg-slate-50/50 p-5 transition-all duration-200 hover:border-slate-200 hover:bg-slate-50 hover:shadow-sm">
+            <div className="mb-3">
+              <h3 className="text-sm font-semibold text-slate-900">Request Status Distribution</h3>
+              <p className="text-xs text-slate-500">Share of Pending, In Review, Approved & Rejected requests</p>
+            </div>
+            <div className="relative h-[clamp(235px,27vh,300px)] w-full min-w-0">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <PieChart>
+                  <Pie
+                    data={statusChartData}
+                    dataKey="value"
+                    nameKey="name"
+                    cx="50%"
+                    cy="46%"
+                    innerRadius={52}
+                    outerRadius={80}
+                    paddingAngle={3}
+                  >
+                    {statusChartData.map((entry) => (
+                      <Cell key={entry.name} fill={entry.color} stroke="#ffffff" strokeWidth={2} />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#ffffff',
+                      borderColor: '#e2e8f0',
+                      borderRadius: '0.5rem',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: '12px' }} />
+                </PieChart>
+              </ResponsiveContainer>
+              <div className="pointer-events-none absolute inset-x-0 top-[46%] -translate-y-1/2 text-center">
+                <div className="font-mono text-2xl font-semibold tabular-nums text-slate-900">
+                  {requests.length}
+                </div>
+                <div className="text-[11px] font-medium text-slate-500">Requests</div>
+              </div>
+            </div>
+          </div>
+
+          {/* 3. Line Chart - Approval Time Trends */}
+          <div className="flex min-w-0 flex-col rounded-lg border border-slate-100 bg-slate-50/50 p-5 transition-all duration-200 hover:border-slate-200 hover:bg-slate-50 hover:shadow-sm">
+            <div className="mb-3">
+              <h3 className="text-sm font-semibold text-slate-900">Approval Time Trends</h3>
+              <p className="text-xs text-slate-500">Actual workflow hours vs. manual baseline across requests</p>
+            </div>
+            <div className="h-[clamp(235px,27vh,300px)] w-full min-w-0">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <LineChart data={approvalTrendData} margin={{ top: 8, right: 16, left: 0, bottom: 4 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                  <XAxis
+                    dataKey="code"
+                    tick={{ fontSize: 12, fill: '#64748b' }}
+                    axisLine={{ stroke: '#cbd5e1' }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    tick={{ fontSize: 12, fill: '#64748b' }}
+                    axisLine={false}
+                    tickLine={false}
+                    unit="h"
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#ffffff',
+                      borderColor: '#e2e8f0',
+                      borderRadius: '0.5rem',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }} />
+                  <Line
+                    type="monotone"
+                    dataKey="Manual Baseline (h)"
+                    stroke="#94a3b8"
+                    strokeWidth={2}
+                    strokeDasharray="4 4"
+                    dot={{ r: 3, fill: '#94a3b8' }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="Actual Time (h)"
+                    stroke="#2563eb"
+                    strokeWidth={2.5}
+                    dot={{ r: 4, fill: '#2563eb' }}
+                    activeDot={{ r: 6 }}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          {/* 4. Bar Chart - Request Amount by Department */}
+          <div className="flex min-w-0 flex-col rounded-lg border border-slate-100 bg-slate-50/50 p-5 transition-all duration-200 hover:border-slate-200 hover:bg-slate-50 hover:shadow-sm">
+            <div className="mb-3">
+              <h3 className="text-sm font-semibold text-slate-900">Request Amount by Department</h3>
+              <p className="text-xs text-slate-500">Total requested expenditure in INR across departments</p>
+            </div>
+            <div className="h-[clamp(235px,27vh,300px)] w-full min-w-0">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <BarChart data={departmentSpendData} margin={{ top: 8, right: 16, left: 4, bottom: 4 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                  <XAxis
+                    dataKey="department"
+                    tick={{ fontSize: 11, fill: '#334155' }}
+                    axisLine={{ stroke: '#cbd5e1' }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    tickFormatter={formatCompactInr}
+                    tick={{ fontSize: 12, fill: '#64748b' }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    formatter={(value) => [formatInr(Number(value ?? 0)), 'Requested Amount']}
+                    cursor={{ fill: '#f1f5f9' }}
+                    contentStyle={{
+                      backgroundColor: '#ffffff',
+                      borderColor: '#e2e8f0',
+                      borderRadius: '0.5rem',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }} />
+                  <Bar
+                    dataKey="amountInr"
+                    name="Requested Amount (INR)"
+                    fill="#0ea5e9"
+                    radius={[4, 4, 0, 0]}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
           </div>
         </div>
-        {deltaText && (
-          <span
-            ref={deltaRef}
-            role="status"
-            className="pointer-events-none fixed bottom-5 right-5 z-50 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white shadow-lg"
-          >
-            {deltaText}
-          </span>
-        )}
-      </section>
+        </section>
+      </div>
 
-      {/* Primary Bottleneck Callout */}
+      {/* Bottleneck Alert spanning full width below KPI & Charts */}
       {topBottleneck && (
         <section
           aria-label="Detected bottleneck alert"
@@ -176,164 +479,15 @@ export function OverviewView({ data, onOpenRequest, onNavigate }: OverviewViewPr
           </button>
         </section>
       )}
-
-      {/* Priority Queue + Recent Audit */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
-        <section className="rounded-xl border border-slate-200 bg-white xl:col-span-2">
-          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-            <div>
-              <h2 className="text-base font-semibold text-slate-900">Priority Execution Queue</h2>
-              <p className="text-xs text-slate-500">
-                Critical and time-sensitive requests ranked first with live holder visibility.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('workflows')}
-              className="text-xs font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0"
-            >
-              View All
-            </button>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-100 text-xs font-medium text-slate-500">
-                  <th className="px-5 py-3">Request</th>
-                  <th className="px-4 py-3">Priority</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Current Holder</th>
-                  <th className="px-5 py-3 text-right">Amount</th>
-                </tr>
-              </thead>
-              <tbody ref={queueBodyRef} className="divide-y divide-slate-100">
-                {queuePreview.map((wf) => {
-                  const waitingStep = wf.steps.find(
-                    (s) => s.status === 'waiting_human' || s.status === 'info_requested'
-                  );
-                  const priorityMeta = PRIORITY_META[wf.extracted.priority];
-                  const statusMeta = WORKFLOW_STATUS_META[wf.status];
-                  return (
-                    <tr
-                      key={wf.id}
-                      role="button"
-                      tabIndex={0}
-                      className="cursor-pointer transition-colors hover:bg-slate-50"
-                      onClick={() => onOpenRequest(wf)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault();
-                          onOpenRequest(wf);
-                        }
-                      }}
-                    >
-                      <td className="px-5 py-3.5">
-                        <div className="font-medium text-slate-900 line-clamp-1">
-                          {wf.extracted.title}
-                        </div>
-                        <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
-                          <span className="font-mono tabular-nums">{wf.code}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{wf.extracted.department}</span>
-                          {wf.isFastTracked && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="text-emerald-700">Fast-track</span>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3.5 whitespace-nowrap">
-                        <span className={`text-xs ${priorityMeta.colorClass}`}>
-                          {priorityMeta.label}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3.5 whitespace-nowrap">
-                        <span className={`text-xs ${statusMeta.colorClass}`}>
-                          {statusMeta.label}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3.5 text-xs text-slate-700 whitespace-nowrap">
-                        {waitingStep ? (
-                          <span>
-                            {waitingStep.activeApproverName}
-                            {waitingStep.usedBackup ? ' (Backup)' : ''}
-                          </span>
-                        ) : wf.status === 'approved' ? (
-                          <span className="inline-flex items-center gap-1 text-emerald-700">
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            <span>Done</span>
-                          </span>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td className="px-5 py-3.5 text-right font-mono text-xs tabular-nums text-slate-900 whitespace-nowrap">
-                        {formatInr(wf.extracted.estimatedCostInr)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        {/* Recent Audit Feed */}
-        <section className="rounded-xl border border-slate-200 bg-white">
-          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-            <div>
-              <h2 className="text-base font-semibold text-slate-900">Recent Audit Events</h2>
-              <p className="text-xs text-slate-500">
-                Explainable decisions & {notifications.length} sent notices.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('audit_logs')}
-              className="text-xs font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0"
-            >
-              Audit Log
-            </button>
-          </div>
-          <ul className="divide-y divide-slate-100">
-            {recentAudit.map((entry) => (
-              <li key={entry.id} className="px-5 py-3.5">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-slate-900">
-                    {AUDIT_ACTION_LABELS[entry.action]}
-                  </span>
-                  <span className="font-mono tabular-nums text-slate-400">
-                    {formatTimestamp(entry.timestamp)}
-                  </span>
-                </div>
-                <p className="mt-1 text-xs leading-relaxed text-slate-600 line-clamp-2">
-                  {entry.explanation}
-                </p>
-                <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-500">
-                  <span>{entry.actorName}</span>
-                  {entry.policyId && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono text-slate-600">{entry.policyId}</span>
-                    </>
-                  )}
-                  {entry.durationHours !== undefined && entry.durationHours > 0 && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="inline-flex items-center gap-0.5 font-mono tabular-nums">
-                        <Clock className="h-3 w-3" />
-                        {entry.durationHours}h
-                      </span>
-                    </>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      </div>
+      {deltaText && (
+        <span
+          ref={deltaRef}
+          role="status"
+          className="pointer-events-none fixed bottom-5 right-5 z-50 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white shadow-lg"
+        >
+          {deltaText}
+        </span>
+      )}
     </div>
   );
 }
