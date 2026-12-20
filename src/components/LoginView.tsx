@@ -35,7 +35,6 @@ const ROLE_DEPARTMENTS: Record<LoginRoleKey, Array<{ department: string; email: 
   employee: [
     { department: 'Engineering', email: 'rohan.desai@meridian.in' },
     { department: 'Operations', email: 'imran.shaikh@meridian.in' },
-    { department: 'Admin', email: 'kiran.patil@meridian.in' },
     { department: 'Procurement', email: 'divya.bhat@meridian.in' },
     { department: 'IT', email: 'zoya.singh@meridian.in' },
   ],
@@ -43,12 +42,11 @@ const ROLE_DEPARTMENTS: Record<LoginRoleKey, Array<{ department: string; email: 
     { department: 'Finance', email: 'lakshmi.iyer@meridian.in' },
     { department: 'Engineering', email: 'shweta.pawar@meridian.in' },
     { department: 'Operations', email: 'suresh.hegde@meridian.in' },
-    { department: 'Admin', email: 'anita.joshi@meridian.in' },
     { department: 'IT', email: 'priya.nair@meridian.in' },
     { department: 'Procurement', email: 'manjunath.gowda@meridian.in' },
     { department: 'HR', email: 'farhan.khan@meridian.in' },
   ],
-  admin: [{ department: 'Management', email: 'arjun.mehta@meridian.in' }],
+  admin: [],
 };
 
 interface RoleConfig {
@@ -205,11 +203,12 @@ export function LoginView({ approvers, onAuthenticated }: LoginViewProps) {
       if (match) return match.email;
     }
     if (role === 'approver' && !dept) return firstApproverEmail;
+    if (role === 'admin') return 'arjun.mehta@meridian.in';
     return list[0]?.email ?? '';
   };
 
   const handleRoleSelect = (roleKey: LoginRoleKey) => {
-    const nextDept = ROLE_DEPARTMENTS[roleKey][0]?.department ?? 'Management';
+    const nextDept = ROLE_DEPARTMENTS[roleKey][0]?.department ?? '';
     setSelectedRole(roleKey);
     setSelectedDepartment(nextDept);
     setError(null);
@@ -263,7 +262,7 @@ export function LoginView({ approvers, onAuthenticated }: LoginViewProps) {
           email: trimmedEmail,
           password: trimmedPassword,
           role: selectedRole,
-          department: selectedDepartment,
+          ...(selectedDepartment ? { department: selectedDepartment } : {}),
           demoMode,
         }),
       });
@@ -375,26 +374,28 @@ export function LoginView({ approvers, onAuthenticated }: LoginViewProps) {
 
             {/* Form */}
             <form onSubmit={handleSubmit} className="mt-6 space-y-5" noValidate>
-              <div>
-                <label
-                  htmlFor="login-department"
-                  className="mb-1.5 block text-xs font-semibold text-slate-700"
-                >
-                  Department
-                </label>
-                <select
-                  id="login-department"
-                  value={selectedDepartment}
-                  onChange={(e) => handleDepartmentChange(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-white/85 px-3.5 py-3 text-sm font-medium text-slate-900 backdrop-blur-sm transition-colors focus:border-blue-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-700/15"
-                >
-                  {roleDepartments.map((item) => (
-                    <option key={item.department} value={item.department}>
-                      {item.department}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {roleDepartments.length > 0 && (
+                <div>
+                  <label
+                    htmlFor="login-department"
+                    className="mb-1.5 block text-xs font-semibold text-slate-700"
+                  >
+                    Department
+                  </label>
+                  <select
+                    id="login-department"
+                    value={selectedDepartment}
+                    onChange={(e) => handleDepartmentChange(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-white/85 px-3.5 py-3 text-sm font-medium text-slate-900 backdrop-blur-sm transition-colors focus:border-blue-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+                  >
+                    {roleDepartments.map((item) => (
+                      <option key={item.department} value={item.department}>
+                        {item.department}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div>
                 <label
