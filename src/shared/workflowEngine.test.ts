@@ -16,6 +16,7 @@ import {
   computeProcessMetrics,
   evaluateCompleteness,
   evaluatePolicies,
+  evaluateSlaDeadlines,
   filterRequestsForRole,
   ruleBasedParseRequest,
   replayPolicyThresholds,
@@ -333,4 +334,78 @@ test('replayPolicyThresholds counterfactually drops executive review', () => {
   );
   assert.ok(result.executiveDropped >= 1);
   assert.ok(result.changedRequests.some((change) => change.code === 'WF-2026-101'));
+});
+
+test('ruleBasedParseRequest handles natural-language smart request detection offline', () => {
+  const raw =
+    'Hi, I need 3 laptops for the engineering team by next Friday. Our budget is around 2 lakh. TechNova can supply them. This is urgent because new employees are joining.';
+  const extracted = ruleBasedParseRequest(raw);
+  assert.equal(extracted.category, 'hardware_it');
+  assert.equal(extracted.quantity, 3);
+  assert.equal(extracted.department, 'Engineering');
+  assert.equal(extracted.estimatedCostInr, 200000);
+  assert.equal(extracted.vendorName, 'TechNova Systems');
+  assert.match(extracted.neededByDate, /^202\d-\d{2}-\d{2}$/);
+  assert.equal(extracted.priority, 'high');
+  assert.equal(extracted.businessJustification, 'New employees are joining');
+  assert.equal(extracted.costCenter, '');
+
+  const monitors = ruleBasedParseRequest('Please order five monitors ASAP for 50k.');
+  assert.equal(monitors.category, 'hardware_it');
+  assert.equal(monitors.quantity, 5);
+  assert.equal(monitors.estimatedCostInr, 50000);
+  assert.equal(monitors.priority, 'high');
+});
+
+test('evaluateSlaDeadlines sends pre-deadline reminder at 75% and auto-escalates after SLA without duplicates', () => {
+  const req = structuredClone(SEED_REQUESTS[0]);
+  const waiting = req.steps.find((s) => s.status === 'waiting_human');
+  assert.ok(waiting);
+
+  const start = new Date('2026-12-20T00:00:00.000Z');
+  waiting.slaHours = 4;
+  waiting.startedAt = start.toISOString();
+  waiting.dueAt = new Date(start.getTime() + 4 * 3_600_000).toISOString();
+  waiting.usedBackup = false;
+  waiting.escalatedAt = undefined;
+  waiting.reminderSentAt = undefined;
+  waiting.activeApproverId = 'apr-kavita';
+  waiting.activeApproverName = 'Kavita Rao';
+  waiting.primaryApproverId = 'apr-kavita';
+  waiting.primaryApproverName = 'Kavita Rao';
+  waiting.backupApproverId = 'apr-rohan';
+  waiting.backupApproverName = 'Rohan Joshi';
+
+  // At 3h (75% of 4h): reminder sent
+  const at3h = new Date(start.getTime() + 3 * 3_600_000).toISOString();
+  const remRes1 = evaluateSlaDeadlines([req], SEED_APPROVERS, at3h);
+  assert.equal(remRes1.changedCount, 1);
+  assert.equal(remRes1.notifications.length, 1);
+  assert.ok(waiting.reminderSentAt);
+
+  // At 3.5h: no duplicate reminder
+  const at35h = new Date(start.getTime() + 3.5 * 3_600_000).toISOString();
+  const remRes2 = evaluateSlaDeadlines([req], SEED_APPROVERS, at35h);
+  assert.equal(remRes2.changedCount, 0);
+
+  // At 4.1h: auto-escalated to backup approver
+  const at41h = new Date(start.getTime() + 4.1 * 3_600_000).toISOString();
+  const escRes1 = evaluateSlaDeadlines([req], SEED_APPROVERS, at41h);
+  assert.equal(escRes1.changedCount, 1);
+  assert.equal(waiting.status, 'escalated_backup');
+  assert.equal(waiting.activeApproverId, 'apr-rohan');
+  assert.equal(waiting.activeApproverName, 'Rohan Joshi');
+  assert.equal(waiting.escalatedFromApproverName, 'Kavita Rao');
+  assert.equal(escRes1.notifications.length, 2); // backup + requester
+  assert.equal(escRes1.auditEntries[0].action, 'backup_escalated');
+
+  // At 5h: no duplicate escalation
+  const at5h = new Date(start.getTime() + 5 * 3_600_000).toISOString();
+  const escRes2 = evaluateSlaDeadlines([req], SEED_APPROVERS, at5h);
+  assert.equal(escRes2.changedCount, 0);
+
+  // Backup approver can approve the escalated step
+  const approved = applyWorkflowAction(req, 'approve', SEED_APPROVERS, 'Rohan Joshi', 'Approved after escalation', at5h);
+  const completed = approved.updatedRequest.steps.find((s) => s.id === waiting.id);
+  assert.equal(completed?.status, 'completed');
 });

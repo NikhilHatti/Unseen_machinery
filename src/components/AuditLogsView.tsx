@@ -64,7 +64,7 @@ export function AuditLogsView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `flowledger-audit-log-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `karyasetu-audit-log-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };

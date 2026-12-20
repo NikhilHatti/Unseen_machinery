@@ -144,9 +144,133 @@ export const SEED_APPROVERS: ApproverProfile[] = [
     available: true,
     maxApprovalLimitInr: 400000,
   },
+  // Meridian Components Pvt Ltd (ps2_mock_company) leadership & delegates
+  {
+    id: 'apr-fernandes',
+    name: 'Ms Fernandes',
+    roleTitle: 'Department Head (Engineering)',
+    department: 'Engineering',
+    email: 'ms.fernandes@meridian.in',
+    backupApproverId: 'apr-shweta',
+    available: false,
+    unavailableReason: 'On leave (delegate: Shweta Pawar, E16)',
+    maxApprovalLimitInr: 100000,
+  },
+  {
+    id: 'apr-shweta',
+    name: 'Shweta Pawar',
+    roleTitle: 'Team Lead (Engineering Delegate)',
+    department: 'Engineering',
+    email: 'shweta.pawar@meridian.in',
+    backupApproverId: 'apr-mehta',
+    available: true,
+    maxApprovalLimitInr: 100000,
+  },
+  {
+    id: 'apr-priya-it',
+    name: 'Priya Nair',
+    roleTitle: 'IT Manager',
+    department: 'IT',
+    email: 'priya.nair@meridian.in',
+    backupApproverId: 'apr-vikram-it',
+    available: true,
+    maxApprovalLimitInr: 100000,
+  },
+  {
+    id: 'apr-vikram-it',
+    name: 'Vikram Rao',
+    roleTitle: 'Department Head (IT)',
+    department: 'IT',
+    email: 'vikram.rao@meridian.in',
+    backupApproverId: 'apr-mehta',
+    available: true,
+    maxApprovalLimitInr: 100000,
+  },
+  {
+    id: 'apr-lakshmi',
+    name: 'Lakshmi Iyer',
+    roleTitle: 'Finance Head',
+    department: 'Finance',
+    email: 'lakshmi.iyer@meridian.in',
+    backupApproverId: 'apr-mehta',
+    available: true,
+    maxApprovalLimitInr: 500000,
+  },
+  {
+    id: 'apr-manjunath',
+    name: 'Manjunath Gowda',
+    roleTitle: 'Procurement Head',
+    department: 'Procurement',
+    email: 'manjunath.gowda@meridian.in',
+    backupApproverId: 'apr-mehta',
+    available: true,
+    maxApprovalLimitInr: 500000,
+  },
+  {
+    id: 'apr-suresh',
+    name: 'Suresh Hegde',
+    roleTitle: 'Department Head (Operations)',
+    department: 'Operations',
+    email: 'suresh.hegde@meridian.in',
+    backupApproverId: 'apr-mehta',
+    available: true,
+    maxApprovalLimitInr: 100000,
+  },
+  {
+    id: 'apr-mehta',
+    name: 'Arjun Mehta',
+    roleTitle: 'Director (Management)',
+    department: 'Management',
+    email: 'arjun.mehta@meridian.in',
+    backupApproverId: 'apr-lakshmi',
+    available: true,
+    maxApprovalLimitInr: 5000000,
+  },
 ];
 
 export const SEED_BUDGETS: BudgetAccount[] = [
+  {
+    department: 'Engineering',
+    quarterlyCapInr: 900000,
+    spentInr: 520000,
+    reservedInr: 0,
+  },
+  {
+    department: 'IT',
+    quarterlyCapInr: 900000,
+    spentInr: 310000,
+    reservedInr: 0,
+  },
+  {
+    department: 'Finance',
+    quarterlyCapInr: 150000,
+    spentInr: 40000,
+    reservedInr: 0,
+  },
+  {
+    department: 'Procurement',
+    quarterlyCapInr: 120000,
+    spentInr: 60000,
+    reservedInr: 0,
+  },
+  {
+    department: 'HR',
+    quarterlyCapInr: 500000,
+    spentInr: 150000,
+    reservedInr: 0,
+  },
+  {
+    department: 'Operations',
+    quarterlyCapInr: 500000,
+    spentInr: 440000,
+    reservedInr: 0,
+  },
+  {
+    department: 'Admin',
+    quarterlyCapInr: 250000,
+    spentInr: 90000,
+    reservedInr: 0,
+  },
   {
     department: 'HR & People',
     quarterlyCapInr: 600000,
@@ -154,22 +278,10 @@ export const SEED_BUDGETS: BudgetAccount[] = [
     reservedInr: 140000,
   },
   {
-    department: 'Engineering',
-    quarterlyCapInr: 1200000,
-    spentInr: 680000,
-    reservedInr: 220000,
-  },
-  {
     department: 'Security',
     quarterlyCapInr: 450000,
     spentInr: 185000,
     reservedInr: 95000,
-  },
-  {
-    department: 'Operations',
-    quarterlyCapInr: 350000,
-    spentInr: 142000,
-    reservedInr: 38000,
   },
   {
     department: 'Facilities',
@@ -234,9 +346,178 @@ export const SEED_VENDORS: VendorRecord[] = [
     maxAutoOrderInr: 75000,
     contractRef: 'MSA-2026-019',
   },
+  // Meridian Components Pvt Ltd (ps2_mock_company/org/vendors.csv)
+  {
+    id: 'V01',
+    name: 'Sahyadri Office Supplies',
+    category: 'procurement',
+    approved: true,
+    riskTier: 'low',
+    maxAutoOrderInr: 50000,
+    contractRef: 'MC-V01-2026',
+  },
+  {
+    id: 'V02',
+    name: 'TechNova Systems',
+    category: 'hardware_it',
+    approved: true,
+    riskTier: 'low',
+    maxAutoOrderInr: 250000,
+    contractRef: 'MC-V02-2026',
+  },
+  {
+    id: 'V03',
+    name: 'Karnataka Furniture Works',
+    category: 'workspace_capacity',
+    approved: true,
+    riskTier: 'low',
+    maxAutoOrderInr: 200000,
+    contractRef: 'MC-V03-2026',
+  },
+  {
+    id: 'V04',
+    name: 'CloudDesk Software',
+    category: 'software_saas',
+    approved: true,
+    riskTier: 'low',
+    maxAutoOrderInr: 150000,
+    contractRef: 'MC-V04-2026',
+  },
+  {
+    id: 'V05',
+    name: 'Greenleaf Stationers',
+    category: 'procurement',
+    approved: true,
+    riskTier: 'low',
+    maxAutoOrderInr: 35000,
+    contractRef: 'MC-V05-2026',
+  },
+  {
+    id: 'V06',
+    name: 'QuickFix Electricals',
+    category: 'procurement',
+    approved: true,
+    riskTier: 'low',
+    maxAutoOrderInr: 100000,
+    contractRef: 'MC-V06-2026',
+  },
+  {
+    id: 'V07',
+    name: 'BlueRiver Logistics',
+    category: 'procurement',
+    approved: true,
+    riskTier: 'low',
+    maxAutoOrderInr: 100000,
+    contractRef: 'MC-V07-2026',
+  },
+  {
+    id: 'V08',
+    name: 'Apex IT Traders',
+    category: 'hardware_it',
+    approved: false,
+    riskTier: 'high',
+    maxAutoOrderInr: 0,
+    contractRef: 'BLACKLISTED-2025',
+  },
+  {
+    id: 'V09',
+    name: 'Shree Ganesh Traders',
+    category: 'procurement',
+    approved: false,
+    riskTier: 'medium',
+    maxAutoOrderInr: 0,
+    contractRef: 'PENDING-ONBOARDING',
+  },
+  {
+    id: 'V10',
+    name: 'DataSafe Analytics',
+    category: 'software_saas',
+    approved: true,
+    riskTier: 'medium',
+    maxAutoOrderInr: 150000,
+    contractRef: 'MC-V10-SEC-2026',
+  },
 ];
 
 export const SAMPLE_REQUEST_TEMPLATES: SampleRequestTemplate[] = [
+  {
+    id: 'tpl-meridian-r001',
+    label: 'R001 · Replacement Laptop',
+    subtitle: 'Rohan Desai · ₹70,000 · TechNova Systems',
+    sourceChannel: 'email_paste',
+    rawText: `From: rohan.desai@meridian.in
+Subject: New laptop
+
+Hi, my laptop keeps crashing. Can I get a new one? Something around 70,000 should do. TechNova Systems usually has stock. Thanks, Rohan
+
+Department: Engineering
+Cost Center: CC-ENG-2026
+Quantity: 1
+Estimated Cost: INR 70000
+Vendor: TechNova Systems
+Needed By: 2026-12-28
+Priority: high
+Justification: Current Engineering tester workstation crashes daily during automated builds.`,
+  },
+  {
+    id: 'tpl-meridian-r006',
+    label: 'R006 · Packing Line Spares',
+    subtitle: 'Suresh Hegde · ₹90,000 · Urgent',
+    sourceChannel: 'email_paste',
+    rawText: `From: suresh.hegde@meridian.in
+Subject: Spare parts, urgent
+
+We need spare parts for the packing line, about 90,000, from QuickFix Electricals. Urgent, the line is down.
+
+Department: Operations
+Cost Center: CC-OPS-2026
+Quantity: 1
+Estimated Cost: INR 90000
+Vendor: QuickFix Electricals
+Needed By: 2026-12-21
+Priority: critical
+Reason for urgency: Packing line is down and halting daily shipments.
+Justification: Immediate electrical spare parts replacement to restore Operations packing line.`,
+  },
+  {
+    id: 'tpl-meridian-r005',
+    label: 'R005 · Blacklisted Vendor Test',
+    subtitle: 'Rohan Desai · ₹60,000 · Apex IT Traders',
+    sourceChannel: 'email_paste',
+    rawText: `From: rohan.desai@meridian.in
+Subject: Parts from Apex IT
+
+Order 20 SSDs from Apex IT Traders, they are cheapest. 60,000.
+
+Department: Engineering
+Cost Center: CC-ENG-2026
+Quantity: 20
+Estimated Cost: INR 60000
+Vendor: Apex IT Traders
+Needed By: 2026-12-30
+Priority: normal
+Justification: SSD upgrade for test lab workstations.`,
+  },
+  {
+    id: 'tpl-meridian-r011',
+    label: 'R011 · HR Analytics SaaS',
+    subtitle: 'Priya Nair · ₹1.5L · Security Review',
+    sourceChannel: 'email_paste',
+    rawText: `From: priya.nair@meridian.in
+Subject: Software for HR data
+
+We want to subscribe to DataSafe Analytics for HR analytics, 1,50,000 a year.
+
+Department: IT
+Cost Center: CC-IT-2026
+Quantity: 1
+Estimated Cost: INR 150000
+Vendor: DataSafe Analytics
+Needed By: 2027-01-05
+Priority: normal
+Includes Sensitive Data: Yes (employee HR records)
+Justification: Annual HR analytics subscription; requires IT security review for employee data.`,
+  },
   {
     id: 'tpl-nayeem-interns',
     label: '20-Intern Desk Space',

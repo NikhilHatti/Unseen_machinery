@@ -1,12 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
+  ArrowRight,
   CheckCircle2,
+  Clock,
+  Compass,
   FileSearch,
+  Lightbulb,
   Loader2,
+  Mic,
   Send,
   ShieldAlert,
+  Sparkles,
+  Square,
   UserCheck,
+  Wallet,
   Wrench,
 } from 'lucide-react';
 import { SAMPLE_REQUEST_TEMPLATES } from '../shared/seedData';
@@ -19,6 +28,7 @@ import type {
   PolicyRule,
   RequestCategory,
   RequestPriority,
+  ShadowSimulationReport,
   VendorRecord,
   WorkflowRequest,
   WorkflowStep,
@@ -28,7 +38,12 @@ import {
   evaluateCompleteness,
   evaluatePolicies,
   formatInr,
+  ruleBasedParseRequest,
 } from '../shared/workflowEngine';
+import { detectSmartSignals, type SmartDetectionSignals } from '../shared/smartDetect';
+import { generateApprovalForecast } from '../shared/approvalForecast';
+import { formatDurationEstimate, runShadowSimulation } from '../shared/shadowSimulation';
+import { startWavRecorder, type ActiveAudioRecorder } from './audioRecorder';
 import { CATEGORY_LABELS, POLICY_OUTCOME_META, PRIORITY_META } from './formatters';
 import { WorkflowDiagram } from './WorkflowDiagram';
 import { animateEntrance } from './motion';
@@ -39,6 +54,7 @@ interface NewRequestViewProps {
   budgets: BudgetAccount[];
   vendors: VendorRecord[];
   approvers: ApproverProfile[];
+  requests?: WorkflowRequest[];
   onSubmitted: (request: WorkflowRequest) => void;
 }
 
@@ -47,6 +63,7 @@ export function NewRequestView({
   budgets,
   vendors,
   approvers,
+  requests = [],
   onSubmitted,
 }: NewRequestViewProps) {
   const { t } = useI18n();
@@ -61,6 +78,7 @@ export function NewRequestView({
   const policyRowsRef = useRef<HTMLTableSectionElement>(null);
   const [extractionMethod, setExtractionMethod] = useState<'gemini_ai' | 'rule_based' | null>(null);
   const [details, setDetails] = useState<ExtractedRequestDetails | null>(null);
+  const [smartSignals, setSmartSignals] = useState<SmartDetectionSignals | null>(null);
   const [completeness, setCompleteness] = useState<CompletenessReport | null>(null);
   const [policyReport, setPolicyReport] = useState<PolicyEvaluationItem[]>([]);
   const [previewSteps, setPreviewSteps] = useState<WorkflowStep[]>([]);
@@ -70,6 +88,64 @@ export function NewRequestView({
     if (rows) animateEntrance(rows, { duration: 280 });
   }, [policyReport]);
   const [isFastTracked, setIsFastTracked] = useState(false);
+  const [appliedOptimization, setAppliedOptimization] = useState<{
+    id: string;
+    policyId: string;
+    citation: string;
+    originalHours: number;
+    originalSteps: number;
+  } | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const recorderRef = useRef<ActiveAudioRecorder | null>(null);
+
+  useEffect(() => {
+    if (!isRecording) {
+      setRecordingSeconds(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setRecordingSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isRecording]);
+
+  useEffect(
+    () => () => {
+      recorderRef.current?.cancel().catch(() => {});
+    },
+    []
+  );
+
+  const shadowReport = useMemo<ShadowSimulationReport | null>(() => {
+    if (!details || previewSteps.length === 0) return null;
+    return runShadowSimulation(
+      details,
+      previewSteps,
+      policies,
+      vendors,
+      approvers,
+      appliedOptimization
+        ? { id: appliedOptimization.id, citation: appliedOptimization.citation }
+        : null
+    );
+  }, [details, previewSteps, policies, vendors, approvers, appliedOptimization]);
+
+  const approvalForecast = useMemo(() => {
+    if (!details || !completeness) return null;
+    return generateApprovalForecast({
+      details,
+      completeness,
+      policyReport,
+      steps: previewSteps,
+      shadowReport,
+      budgets,
+      approvers,
+      existingRequests: requests,
+    });
+  }, [details, completeness, policyReport, previewSteps, shadowReport, budgets, approvers, requests]);
 
   // Re-evaluate completeness, policies, and workflow steps live whenever the user edits extracted fields
   useEffect(() => {
@@ -90,7 +166,110 @@ export function NewRequestView({
     setIsFastTracked(plan.isFastTracked);
   }, [details, policies, budgets, vendors, approvers]);
 
+  const detectFromText = (textToParse: string) => {
+    setAnalysisError(null);
+    setSubmitError(null);
+    if (textToParse.trim().length < 10) {
+      setAnalysisError('Enter at least 10 characters describing the request.');
+      return;
+    }
+
+    const extracted = ruleBasedParseRequest(textToParse);
+    const comp = evaluateCompleteness(extracted);
+    const pol = evaluatePolicies(extracted, policies, budgets, vendors);
+    const plan = buildWorkflowPlan(
+      'preview',
+      extracted,
+      pol,
+      approvers,
+      new Date().toISOString(),
+      policies
+    );
+
+    setDetails(extracted);
+    setSmartSignals(detectSmartSignals(textToParse, extracted, vendors));
+    setExtractionMethod('rule_based');
+    setCompleteness(comp);
+    setPolicyReport(pol);
+    setPreviewSteps(plan.steps);
+    setIsFastTracked(plan.isFastTracked);
+    setAppliedOptimization(null);
+  };
+
+  const handleDetectOffline = () => {
+    detectFromText(rawText);
+  };
+
+  const handleStartVoice = async () => {
+    setVoiceError(null);
+    setAnalysisError(null);
+    try {
+      const recorder = await startWavRecorder();
+      recorderRef.current = recorder;
+      setIsRecording(true);
+    } catch (err) {
+      const name = (err as DOMException)?.name;
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        setVoiceError(
+          'Microphone permission was denied. Allow microphone access in your browser or type your request below.'
+        );
+      } else if (name === 'NotFoundError') {
+        setVoiceError(
+          'No microphone was detected on this device. You can type or paste your request below.'
+        );
+      } else {
+        setVoiceError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to access microphone. You can still type your request below.'
+        );
+      }
+    }
+  };
+
+  const handleStopVoice = async () => {
+    const recorder = recorderRef.current;
+    recorderRef.current = null;
+    setIsRecording(false);
+    if (!recorder) return;
+
+    setIsTranscribing(true);
+    setVoiceError(null);
+    try {
+      const wavBlob = await recorder.stop();
+      const res = await fetch('/api/speech/transcribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'audio/wav' },
+        body: wavBlob,
+      });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok) {
+        setVoiceError(
+          payload?.error || 'Local speech transcription failed. You can edit the text box manually.'
+        );
+        return;
+      }
+
+      const transcript = typeof payload?.transcript === 'string' ? payload.transcript.trim() : '';
+      if (!transcript) {
+        setVoiceError('No speech was detected. Please try again or type your request.');
+        return;
+      }
+
+      setRawText(transcript);
+      detectFromText(transcript);
+    } catch {
+      setVoiceError('Unable to reach the local transcription server. You can type your request below.');
+    } finally {
+      setIsTranscribing(false);
+    }
+  };
+
   const handleAnalyze = async (mode: 'gemini' | 'rule_based') => {
+    if (mode === 'rule_based') {
+      handleDetectOffline();
+      return;
+    }
     setAnalysisError(null);
     setSubmitError(null);
     if (rawText.trim().length < 10) {
@@ -111,13 +290,15 @@ export function NewRequestView({
         return;
       }
       setDetails(payload.extracted);
+      setSmartSignals(detectSmartSignals(rawText, payload.extracted, vendors));
       setExtractionMethod(payload.extractionMethod);
       setCompleteness(payload.completeness);
       setPolicyReport(payload.policyReport);
       setPreviewSteps(payload.plan.steps);
       setIsFastTracked(payload.plan.isFastTracked);
+      setAppliedOptimization(null);
     } catch {
-      setAnalysisError('Network error reaching analysis endpoint. Try again or use rule-based parsing.');
+      setAnalysisError('Network error reaching AI endpoint. Use Detect Details for offline extraction.');
     } finally {
       setIsAnalyzing(false);
     }
@@ -133,15 +314,23 @@ export function NewRequestView({
 
     setIsSubmitting(true);
     try {
+      const token =
+        typeof window !== 'undefined'
+          ? window.sessionStorage.getItem('um_auth_token') || ''
+          : '';
       const response = await fetch('/api/requests', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
           rawText,
           sourceChannel,
           extractionMethod: extractionMethod ?? 'rule_based',
           details,
           escalationNote,
+          appliedOptimization,
         }),
       });
       const payload = await response.json();
@@ -180,8 +369,8 @@ export function NewRequestView({
             Test completeness blocking, executive gates, unlisted vendors, or fast-tracking
           </span>
         </div>
-        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-5">
-          {SAMPLE_REQUEST_TEMPLATES.map((tpl) => (
+        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-4">
+          {SAMPLE_REQUEST_TEMPLATES.slice(0, 4).map((tpl) => (
             <button
               key={tpl.id}
               type="button"
@@ -189,9 +378,11 @@ export function NewRequestView({
                 setRawText(tpl.rawText);
                 setSourceChannel(tpl.sourceChannel);
                 setDetails(null);
+                setSmartSignals(null);
                 setCompleteness(null);
                 setPolicyReport([]);
                 setPreviewSteps([]);
+                setAppliedOptimization(null);
                 setAnalysisError(null);
                 setSubmitError(null);
               }}
@@ -261,10 +452,10 @@ export function NewRequestView({
                 <div className="flex items-start gap-2">
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
                   <div className="space-y-1">
-                    <div className="font-semibold">AI extraction unavailable</div>
+                    <div className="font-semibold">Optional AI extraction unavailable</div>
                     <p>{analysisError}</p>
                     <p className="text-red-700">
-                      You can retry or click &ldquo;Parse with Rules&rdquo; below to run deterministic checklist extraction.
+                      Click &ldquo;Detect Details&rdquo; below to run offline smart extraction without an API key.
                     </p>
                   </div>
                 </div>
@@ -274,26 +465,68 @@ export function NewRequestView({
             <div className="mt-4 flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
-                onClick={() => handleAnalyze('gemini')}
-                disabled={isAnalyzing}
+                onClick={handleDetectOffline}
+                disabled={isAnalyzing || isRecording || isTranscribing}
                 className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap shrink-0"
               >
-                {isAnalyzing ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <FileSearch className="h-3.5 w-3.5" />
-                )}
-                <span>{isAnalyzing ? t('field.analyzing') : t('field.analyze_ai')}</span>
+                <FileSearch className="h-3.5 w-3.5" />
+                <span>Detect Details</span>
               </button>
+
+              {!isRecording ? (
+                <button
+                  type="button"
+                  onClick={handleStartVoice}
+                  disabled={isAnalyzing || isTranscribing}
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:border-blue-300 hover:bg-blue-50/60 hover:text-blue-700 disabled:opacity-60 whitespace-nowrap shrink-0"
+                >
+                  {isTranscribing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-700" />
+                  ) : (
+                    <Mic className="h-3.5 w-3.5 text-blue-700" />
+                  )}
+                  <span>{isTranscribing ? 'Transcribing...' : 'Speak Request'}</span>
+                </button>
+              ) : (
+                <div className="inline-flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700">
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-red-600" />
+                    <span className="font-mono tabular-nums">
+                      Recording {String(Math.floor(recordingSeconds / 60)).padStart(2, '0')}:
+                      {String(recordingSeconds % 60).padStart(2, '0')}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleStopVoice}
+                    className="inline-flex items-center gap-1 rounded-md bg-red-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-700"
+                  >
+                    <Square className="h-3 w-3 fill-current" />
+                    <span>Stop</span>
+                  </button>
+                </div>
+              )}
+
               <button
                 type="button"
-                onClick={() => handleAnalyze('rule_based')}
-                disabled={isAnalyzing}
+                onClick={() => handleAnalyze('gemini')}
+                disabled={isAnalyzing || isRecording || isTranscribing}
+                title="Optional cloud AI extraction (only runs when clicked)"
                 className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap shrink-0"
               >
-                <span>{t('field.parse_rules')}</span>
+                {isAnalyzing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>{isAnalyzing ? t('field.analyzing') : 'Optional AI Extract'}</span>
               </button>
             </div>
+
+            {voiceError && (
+              <div
+                role="alert"
+                className="mt-3 rounded-lg border border-amber-200 bg-amber-50/80 p-3 text-xs text-amber-900"
+              >
+                {voiceError}
+              </div>
+            )}
           </section>
 
           {/* Editable Extracted Details */}
@@ -301,12 +534,42 @@ export function NewRequestView({
             <section className="rounded-xl border border-slate-200 bg-white p-5">
               <div className="mb-4 flex items-start justify-between gap-3">
                 <div>
-                  <h2 className="text-base font-semibold text-slate-900">{t('field.extracted')}</h2>
+                  <h2 className="text-base font-semibold text-slate-900">Smart Request Preview</h2>
                   <p className="text-xs text-slate-500">
-                    Method: {extractionMethod === 'gemini_ai' ? 'Gemini AI Extractor' : 'Rule-Based Parser'} · Edit any field to satisfy policy checks.
+                    Method: {extractionMethod === 'gemini_ai' ? 'Optional AI Extractor' : 'Offline Smart Detector'} · Review and correct any field before continuing.
                   </p>
                 </div>
               </div>
+
+              {smartSignals && (smartSignals.keywords.length > 0 || smartSignals.ambiguousDateNote) && (
+                <div className="mb-4 space-y-2 rounded-lg border border-slate-200 bg-slate-50/80 p-3">
+                  {smartSignals.keywords.length > 0 && (
+                    <div>
+                      <span className="text-[11px] font-semibold text-slate-600">
+                        Detected Keywords:
+                      </span>
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {smartSignals.keywords.map((kw, idx) => (
+                          <span
+                            key={`${kw.kind}-${idx}`}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700"
+                          >
+                            <span className="text-[10px] uppercase tracking-wide text-blue-700">
+                              {kw.kind}
+                            </span>
+                            <span>{kw.text}</span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {smartSignals.ambiguousDateNote && (
+                    <p className="text-[11px] font-medium text-amber-800">
+                      Date Confirmation: {smartSignals.ambiguousDateNote}
+                    </p>
+                  )}
+                </div>
+              )}
 
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                 <div className="sm:col-span-2">
@@ -457,6 +720,17 @@ export function NewRequestView({
                       </option>
                     ))}
                   </select>
+                  {details.hasExplicitPriority !== undefined && (
+                    <p
+                      className={`mt-1 text-[11px] font-medium ${
+                        details.hasExplicitPriority ? 'text-blue-700' : 'text-amber-700'
+                      }`}
+                    >
+                      {details.hasExplicitPriority
+                        ? `Priority detected: ${details.prioritySignal || details.priority}`
+                        : details.prioritySignal || 'No priority in email — defaulted to Normal'}
+                    </p>
+                  )}
                 </div>
 
                 {details.priority === 'critical' && (
@@ -521,6 +795,117 @@ export function NewRequestView({
             </section>
           ) : (
             <>
+              {/* Personalized Approval Forecast Card */}
+              {approvalForecast && (
+                <section
+                  aria-label="Approval Forecast"
+                  className="rounded-xl border border-slate-200 bg-white p-5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Compass className="h-4 w-4 text-blue-700" />
+                      <h2 className="text-base font-semibold text-slate-900">
+                        Approval Forecast
+                      </h2>
+                    </div>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                        approvalForecast.confidenceLabel === 'High'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : approvalForecast.confidenceLabel === 'Medium'
+                            ? 'bg-blue-50 text-blue-700'
+                            : 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      Confidence: {approvalForecast.confidenceLabel}
+                    </span>
+                  </div>
+
+                  {/* 3 Clean Forecast Metrics */}
+                  <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                        <Clock className="h-3.5 w-3.5 text-blue-700" />
+                        <span>Estimated Approval Time</span>
+                      </div>
+                      <p className="mt-1 font-mono text-base font-bold text-slate-900">
+                        {approvalForecast.estimatedTimeRange}
+                      </p>
+                    </div>
+
+                    <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                        <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                        <span>Delay Risk</span>
+                      </div>
+                      <p
+                        className={`mt-1 text-base font-bold ${
+                          approvalForecast.delayRisk === 'High'
+                            ? 'text-red-700'
+                            : approvalForecast.delayRisk === 'Medium'
+                              ? 'text-amber-700'
+                              : 'text-emerald-700'
+                        }`}
+                      >
+                        {approvalForecast.delayRisk}
+                      </p>
+                    </div>
+
+                    <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                        <Wallet className="h-3.5 w-3.5 text-slate-600" />
+                        <span>Budget Risk</span>
+                      </div>
+                      <p
+                        className={`mt-1 text-base font-bold ${
+                          approvalForecast.budgetRisk === 'High'
+                            ? 'text-red-700'
+                            : approvalForecast.budgetRisk === 'Medium'
+                              ? 'text-amber-700'
+                              : approvalForecast.budgetRisk === 'Low'
+                                ? 'text-emerald-700'
+                                : 'text-slate-600'
+                        }`}
+                      >
+                        {approvalForecast.budgetRisk}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Expected Approvers */}
+                  <div className="mt-3.5 rounded-lg border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-xs">
+                    <span className="font-semibold text-slate-700">Expected approvers: </span>
+                    <span className="text-slate-900">
+                      {approvalForecast.expectedApprovers.length > 0
+                        ? approvalForecast.expectedApprovers.join(' → ')
+                        : 'Automated completion'}
+                    </span>
+                  </div>
+
+                  {/* Personalized & Missing Details Suggestions */}
+                  {approvalForecast.personalizedSuggestions.length > 0 && (
+                    <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/50 px-3.5 py-2.5">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-900">
+                        <Lightbulb className="h-3.5 w-3.5 text-blue-700" />
+                        <span>Suggested Actions</span>
+                      </div>
+                      <ul className="mt-1.5 space-y-1 text-xs text-slate-700">
+                        {approvalForecast.personalizedSuggestions.map((item, idx) => (
+                          <li key={idx}>• {item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {/* Reasons */}
+                  <div className="mt-3 text-[11px] leading-relaxed text-slate-500">
+                    {approvalForecast.reasons.map((reason, idx) => (
+                      <p key={idx}>{reason}</p>
+                    ))}
+                  </div>
+                </section>
+              )}
+
               {/* Completeness Gate F1 */}
               <section
                 aria-label="Completeness verification gate"
@@ -681,6 +1066,131 @@ export function NewRequestView({
                   ))}
                 </ol>
 
+                {/* Pre-Flight Shadow Simulation (Simplified & User-Friendly) */}
+                {shadowReport && (
+                  <div className="border-t border-slate-200 bg-slate-50/70 px-5 py-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Clock className="h-4 w-4 text-blue-700" />
+                        <h4 className="text-sm font-semibold text-slate-900">
+                          Estimated Time:{' '}
+                          <span className="font-mono text-blue-700">
+                            {shadowReport.estimatedCompletionLabel}
+                          </span>
+                        </h4>
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                          shadowReport.riskLevel === 'high'
+                            ? 'bg-red-100 text-red-800'
+                            : shadowReport.riskLevel === 'medium'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-emerald-100 text-emerald-800'
+                        }`}
+                      >
+                        {shadowReport.riskLevel === 'high'
+                          ? `High delay risk (${shadowReport.slaBreachProbability}%)`
+                          : shadowReport.riskLevel === 'medium'
+                            ? `Possible delay (${shadowReport.slaBreachProbability}%)`
+                            : 'On track'}
+                      </span>
+                    </div>
+
+                    {shadowReport.bottleneckStep && (
+                      <div
+                        className={`mt-3 flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs ${
+                          shadowReport.riskLevel === 'high'
+                            ? 'border-red-200 bg-red-50/80 text-red-900'
+                            : 'border-amber-200 bg-amber-50/80 text-amber-900'
+                        }`}
+                      >
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                        <div className="min-w-0">
+                          <span className="font-semibold">
+                            Slowest step: {shadowReport.bottleneckStep.stepTitle}
+                          </span>{' '}
+                          <span className="text-slate-700">
+                            ({shadowReport.bottleneckStep.latencyRangeLabel}) —{' '}
+                            {shadowReport.bottleneckStep.reason}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {appliedOptimization ? (
+                      <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900">
+                        <span className="flex items-center gap-2 font-medium">
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+                          <span>
+                            {shadowReport.totalEstimatedHours < appliedOptimization.originalHours
+                              ? (
+                                <>
+                                  Faster path applied — reduced from{' '}
+                                  <strong>{formatDurationEstimate(appliedOptimization.originalHours)}</strong>{' '}
+                                  to <strong>{shadowReport.estimatedCompletionLabel}</strong>
+                                </>
+                              )
+                              : (
+                                <>
+                                  Faster path applied ({shadowReport.estimatedCompletionLabel})
+                                </>
+                              )}
+                          </span>
+                        </span>
+                        <span className="rounded bg-emerald-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-800">
+                          {appliedOptimization.policyId}
+                        </span>
+                      </div>
+                    ) : shadowReport.optimization ? (
+                      <div className="mt-3 flex flex-col gap-3 rounded-lg border border-blue-200 bg-white p-3.5 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-900">
+                              <Sparkles className="h-3.5 w-3.5 text-blue-700" />
+                              {shadowReport.optimization.title}
+                            </span>
+                            <span className="rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700">
+                              {shadowReport.optimization.policyId}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-xs text-slate-600">
+                            Saves ~{shadowReport.optimization.hoursSaved}h (from{' '}
+                            <span className="font-medium text-slate-800">
+                              {formatDurationEstimate(shadowReport.optimization.originalHours)}
+                            </span>{' '}
+                            down to{' '}
+                            <span className="font-semibold text-emerald-700">
+                              {formatDurationEstimate(shadowReport.optimization.optimizedHours)}
+                            </span>
+                            ).
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const opt = shadowReport.optimization;
+                            if (!opt) return;
+                            setAppliedOptimization({
+                              id: opt.id,
+                              policyId: opt.policyId,
+                              citation: opt.policyCitation,
+                              originalHours: shadowReport.totalEstimatedHours,
+                              originalSteps: previewSteps.length,
+                            });
+                            setDetails((prev) =>
+                              prev ? { ...prev, ...opt.patch } : prev
+                            );
+                          }}
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap"
+                        >
+                          <span>Use Faster Option</span>
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                )}
+
                 <div className="border-t border-slate-200 px-5 py-4">
                   {submitError && (
                     <div role="alert" className="mb-3 text-xs font-medium text-red-700">
@@ -720,14 +1230,20 @@ export function NewRequestView({
                         !completeness?.isComplete ||
                         (requiresEscalationNote && escalationNote.trim().length < 10)
                       }
-                      className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 whitespace-nowrap shrink-0"
+                      className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-700 whitespace-nowrap shrink-0"
                     >
                       {isSubmitting ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : (
                         <Send className="h-3.5 w-3.5" />
                       )}
-                      <span>{isSubmitting ? t('field.submitting') : t('field.submit')}</span>
+                      <span>
+                        {isSubmitting
+                          ? t('field.submitting')
+                          : shadowReport?.optimization && !appliedOptimization
+                            ? 'Proceed Anyway'
+                            : 'Continue to Approval'}
+                      </span>
                     </button>
                   </div>
                 </div>

@@ -85,7 +85,7 @@ export function ComplianceReportModal({
           <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-300 pb-4">
             <div>
               <div className="font-mono text-xs font-semibold uppercase tracking-wide text-slate-500">
-                FlowLedger Governance Record
+                KaryaSetu Governance Record
               </div>
               <h3 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
                 {scopedRequest
@@ -303,7 +303,7 @@ export function ComplianceReportModal({
           </section>
 
           <footer className="border-t border-slate-200 pt-3 text-[11px] text-slate-500 flex flex-wrap justify-between gap-2">
-            <span>FlowLedger · Synthetic dataset (@example.com) — no personal data stored.</span>
+            <span>KaryaSetu · Synthetic dataset (@example.com) — no personal data stored.</span>
             <span>Financial and sensitive steps enforce human sign-off.</span>
           </footer>
         </div>

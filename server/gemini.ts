@@ -73,7 +73,17 @@ export async function extractRequestWithGemini(rawText: string): Promise<Extract
       priority: {
         type: 'string',
         enum: VALID_PRIORITIES,
-        description: 'Inferred urgency level based on stated deadline and impact.',
+        description: 'Detected priority level. Use "normal" when the email does not mention any priority or urgency.',
+      },
+      hasExplicitPriority: {
+        type: 'boolean',
+        description:
+          'True ONLY if the email/request explicitly mentions priority, urgency (e.g., urgent, ASAP, critical, line down, immediately, routine, low priority), or an urgent deadline; false if no priority or urgency is mentioned.',
+      },
+      prioritySignal: {
+        type: 'string',
+        description:
+          'The exact phrase or cue from the email indicating priority (e.g. "Urgent, the line is down"), or "No priority mentioned in email (defaulted to Normal)" if none.',
       },
       urgencyReason: {
         type: 'string',
@@ -111,6 +121,8 @@ export async function extractRequestWithGemini(rawText: string): Promise<Extract
       'vendorName',
       'neededByDate',
       'priority',
+      'hasExplicitPriority',
+      'prioritySignal',
       'urgencyReason',
       'businessJustification',
       'costCenter',
@@ -123,7 +135,7 @@ export async function extractRequestWithGemini(rawText: string): Promise<Extract
   const interaction = await ai.interactions.create({
     model: 'gemini-helium',
     system_instruction:
-      'You are an enterprise operations workflow intake extractor. Extract ONLY facts explicitly present in the incoming request text. Never invent or guess missing fields like cost, vendor, cost center, quantity, or target dates — return null or an empty string when omitted so downstream completeness checks can catch missing information accurately.',
+      'You are an enterprise operations workflow intake extractor. Extract ONLY facts explicitly present in the incoming request text. Never invent or guess missing fields like cost, vendor, cost center, quantity, or target dates — return null or an empty string when omitted. For priority: detect whether the email actually specifies a priority or urgency (set hasExplicitPriority=true and quote the signal in prioritySignal); if no priority or urgency is stated, set hasExplicitPriority=false, priority="normal", and prioritySignal="No priority mentioned in email (defaulted to Normal)".',
     input: rawText,
     generation_config: { thinking_level: 'low' },
     response_format: {
@@ -162,6 +174,13 @@ export async function extractRequestWithGemini(rawText: string): Promise<Extract
       ? coerceString(parsed.neededByDate)
       : '',
     priority: VALID_PRIORITIES.includes(priorityCandidate) ? priorityCandidate : 'normal',
+    hasExplicitPriority: Boolean(parsed.hasExplicitPriority),
+    prioritySignal: coerceString(
+      parsed.prioritySignal,
+      parsed.hasExplicitPriority
+        ? 'Priority signal detected in email.'
+        : 'No priority mentioned in email (defaulted to Normal).'
+    ),
     urgencyReason: coerceString(parsed.urgencyReason),
     businessJustification: coerceString(parsed.businessJustification),
     costCenter: coerceString(parsed.costCenter).toUpperCase(),

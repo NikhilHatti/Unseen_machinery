@@ -13,7 +13,7 @@ import { useI18n } from '../i18n';
 interface WorkflowsViewProps {
   requests: WorkflowRequest[];
   onOpenRequest: (request: WorkflowRequest) => void;
-  onStartNew: () => void;
+  onStartNew?: () => void;
 }
 
 type StatusFilter = 'all' | WorkflowStatus;
@@ -91,20 +91,25 @@ export function WorkflowsView({ requests, onOpenRequest, onStartNew }: Workflows
             <p className="mt-1 max-w-sm text-xs text-slate-500">
               Try clearing your search query or submit a new operational request to start execution.
             </p>
-            <button
-              type="button"
-              onClick={onStartNew}
-              className="mt-4 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
-            >
-              New Request
-            </button>
+            {onStartNew && (
+              <button
+                type="button"
+                onClick={onStartNew}
+                className="mt-4 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
+              >
+                New Request
+              </button>
+            )}
           </div>
         ) : (
           <>
             <ul className="divide-y divide-slate-100 md:hidden">
               {filtered.map((wf) => {
                 const waitingStep = wf.steps.find(
-                  (s) => s.status === 'waiting_human' || s.status === 'info_requested'
+                  (s) =>
+                    s.status === 'waiting_human' ||
+                    s.status === 'escalated_backup' ||
+                    s.status === 'info_requested'
                 );
                 const priorityMeta = PRIORITY_META[wf.extracted.priority];
                 const statusMeta = WORKFLOW_STATUS_META[wf.status];

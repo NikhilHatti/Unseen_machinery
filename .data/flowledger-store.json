@@ -1016,6 +1016,19 @@
   ],
   "auditLogs": [
     {
+      "id": "aud-1797722097134-avail",
+      "requestId": "system",
+      "requestTitle": "Approver Availability Update",
+      "timestamp": "2026-12-19T23:14:57.134Z",
+      "action": "availability_changed",
+      "actorName": "Kavita Rao",
+      "actorRole": "Department Manager",
+      "department": "Operations",
+      "stageTitle": "Delegation Rules",
+      "policyId": "POL-DEL-06",
+      "explanation": "Kavita Rao marked unavailable (Simulated out-of-office delegation). Auto-delegation to backup enabled."
+    },
+    {
       "id": "aud-101",
       "requestId": "req-1001",
       "requestTitle": "Workspace & seating expansion for 20 incoming interns",
@@ -1299,8 +1312,9 @@
       "department": "Operations",
       "email": "kavita.rao@example.com",
       "backupApproverId": "apr-rohan",
-      "available": true,
-      "maxApprovalLimitInr": 150000
+      "available": false,
+      "maxApprovalLimitInr": 150000,
+      "unavailableReason": "Simulated out-of-office delegation"
     },
     {
       "id": "apr-rohan",
@@ -1351,9 +1365,132 @@
       "backupApproverId": "apr-arjun",
       "available": true,
       "maxApprovalLimitInr": 400000
+    },
+    {
+      "id": "apr-fernandes",
+      "name": "Ms Fernandes",
+      "roleTitle": "Department Head (Engineering)",
+      "department": "Engineering",
+      "email": "ms.fernandes@meridian.in",
+      "backupApproverId": "apr-shweta",
+      "available": false,
+      "unavailableReason": "On leave (delegate: Shweta Pawar, E16)",
+      "maxApprovalLimitInr": 100000
+    },
+    {
+      "id": "apr-shweta",
+      "name": "Shweta Pawar",
+      "roleTitle": "Team Lead (Engineering Delegate)",
+      "department": "Engineering",
+      "email": "shweta.pawar@meridian.in",
+      "backupApproverId": "apr-mehta",
+      "available": true,
+      "maxApprovalLimitInr": 100000
+    },
+    {
+      "id": "apr-priya-it",
+      "name": "Priya Nair",
+      "roleTitle": "IT Manager",
+      "department": "IT",
+      "email": "priya.nair@meridian.in",
+      "backupApproverId": "apr-vikram-it",
+      "available": true,
+      "maxApprovalLimitInr": 100000
+    },
+    {
+      "id": "apr-vikram-it",
+      "name": "Vikram Rao",
+      "roleTitle": "Department Head (IT)",
+      "department": "IT",
+      "email": "vikram.rao@meridian.in",
+      "backupApproverId": "apr-mehta",
+      "available": true,
+      "maxApprovalLimitInr": 100000
+    },
+    {
+      "id": "apr-lakshmi",
+      "name": "Lakshmi Iyer",
+      "roleTitle": "Finance Head",
+      "department": "Finance",
+      "email": "lakshmi.iyer@meridian.in",
+      "backupApproverId": "apr-mehta",
+      "available": true,
+      "maxApprovalLimitInr": 500000
+    },
+    {
+      "id": "apr-manjunath",
+      "name": "Manjunath Gowda",
+      "roleTitle": "Procurement Head",
+      "department": "Procurement",
+      "email": "manjunath.gowda@meridian.in",
+      "backupApproverId": "apr-mehta",
+      "available": true,
+      "maxApprovalLimitInr": 500000
+    },
+    {
+      "id": "apr-suresh",
+      "name": "Suresh Hegde",
+      "roleTitle": "Department Head (Operations)",
+      "department": "Operations",
+      "email": "suresh.hegde@meridian.in",
+      "backupApproverId": "apr-mehta",
+      "available": true,
+      "maxApprovalLimitInr": 100000
+    },
+    {
+      "id": "apr-mehta",
+      "name": "Arjun Mehta",
+      "roleTitle": "Director (Management)",
+      "department": "Management",
+      "email": "arjun.mehta@meridian.in",
+      "backupApproverId": "apr-lakshmi",
+      "available": true,
+      "maxApprovalLimitInr": 5000000
     }
   ],
   "budgets": [
+    {
+      "department": "Engineering",
+      "quarterlyCapInr": 900000,
+      "spentInr": 520000,
+      "reservedInr": 0
+    },
+    {
+      "department": "IT",
+      "quarterlyCapInr": 900000,
+      "spentInr": 310000,
+      "reservedInr": 0
+    },
+    {
+      "department": "Finance",
+      "quarterlyCapInr": 150000,
+      "spentInr": 40000,
+      "reservedInr": 0
+    },
+    {
+      "department": "Procurement",
+      "quarterlyCapInr": 120000,
+      "spentInr": 60000,
+      "reservedInr": 0
+    },
+    {
+      "department": "HR",
+      "quarterlyCapInr": 500000,
+      "spentInr": 150000,
+      "reservedInr": 0
+    },
+    {
+      "department": "Operations",
+      "quarterlyCapInr": 500000,
+      "spentInr": 440000,
+      "reservedInr": 0
+    },
+    {
+      "department": "Admin",
+      "quarterlyCapInr": 250000,
+      "spentInr": 90000,
+      "reservedInr": 0
+    },
     {
       "department": "HR & People",
       "quarterlyCapInr": 600000,
@@ -1361,22 +1498,10 @@
       "reservedInr": 140000
     },
     {
-      "department": "Engineering",
-      "quarterlyCapInr": 1200000,
-      "spentInr": 680000,
-      "reservedInr": 220000
-    },
-    {
       "department": "Security",
       "quarterlyCapInr": 450000,
       "spentInr": 185000,
       "reservedInr": 95000
-    },
-    {
-      "department": "Operations",
-      "quarterlyCapInr": 350000,
-      "spentInr": 142000,
-      "reservedInr": 38000
     },
     {
       "department": "Facilities",
@@ -1439,6 +1564,96 @@
       "riskTier": "low",
       "maxAutoOrderInr": 75000,
       "contractRef": "MSA-2026-019"
+    },
+    {
+      "id": "V01",
+      "name": "Sahyadri Office Supplies",
+      "category": "procurement",
+      "approved": true,
+      "riskTier": "low",
+      "maxAutoOrderInr": 50000,
+      "contractRef": "MC-V01-2026"
+    },
+    {
+      "id": "V02",
+      "name": "TechNova Systems",
+      "category": "hardware_it",
+      "approved": true,
+      "riskTier": "low",
+      "maxAutoOrderInr": 250000,
+      "contractRef": "MC-V02-2026"
+    },
+    {
+      "id": "V03",
+      "name": "Karnataka Furniture Works",
+      "category": "workspace_capacity",
+      "approved": true,
+      "riskTier": "low",
+      "maxAutoOrderInr": 200000,
+      "contractRef": "MC-V03-2026"
+    },
+    {
+      "id": "V04",
+      "name": "CloudDesk Software",
+      "category": "software_saas",
+      "approved": true,
+      "riskTier": "low",
+      "maxAutoOrderInr": 150000,
+      "contractRef": "MC-V04-2026"
+    },
+    {
+      "id": "V05",
+      "name": "Greenleaf Stationers",
+      "category": "procurement",
+      "approved": true,
+      "riskTier": "low",
+      "maxAutoOrderInr": 35000,
+      "contractRef": "MC-V05-2026"
+    },
+    {
+      "id": "V06",
+      "name": "QuickFix Electricals",
+      "category": "procurement",
+      "approved": true,
+      "riskTier": "low",
+      "maxAutoOrderInr": 100000,
+      "contractRef": "MC-V06-2026"
+    },
+    {
+      "id": "V07",
+      "name": "BlueRiver Logistics",
+      "category": "procurement",
+      "approved": true,
+      "riskTier": "low",
+      "maxAutoOrderInr": 100000,
+      "contractRef": "MC-V07-2026"
+    },
+    {
+      "id": "V08",
+      "name": "Apex IT Traders",
+      "category": "hardware_it",
+      "approved": false,
+      "riskTier": "high",
+      "maxAutoOrderInr": 0,
+      "contractRef": "BLACKLISTED-2025"
+    },
+    {
+      "id": "V09",
+      "name": "Shree Ganesh Traders",
+      "category": "procurement",
+      "approved": false,
+      "riskTier": "medium",
+      "maxAutoOrderInr": 0,
+      "contractRef": "PENDING-ONBOARDING"
+    },
+    {
+      "id": "V10",
+      "name": "DataSafe Analytics",
+      "category": "software_saas",
+      "approved": true,
+      "riskTier": "medium",
+      "maxAutoOrderInr": 150000,
+      "contractRef": "MC-V10-SEC-2026"
     }
   ],
   "appliedFixIds": [],

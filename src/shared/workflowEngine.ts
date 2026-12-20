@@ -1,4 +1,10 @@
 import {
+  matchKnownVendor,
+  parseMonetaryAmount,
+  parseQuantityAndItem,
+  resolveRelativeDate,
+} from './smartDetect';
+import {
   ActiveRoleContext,
   ApproverProfile,
   AuditLogEntry,
@@ -59,41 +65,24 @@ export function ruleBasedParseRequest(rawText: string): ExtractedRequestDetails 
   // Subject / title
   const subjectMatch = text.match(/Subject:\s*(.+)/i);
   const firstLine = text.split('\n').map((l) => l.trim()).find(Boolean) || '';
-  const title = (subjectMatch ? subjectMatch[1] : firstLine).slice(0, 96).trim();
 
   // Category detection
   let category: RequestCategory = 'procurement';
-  if (/(intern|desk|workspace|seat|office space|workstation|chair)/.test(lower)) {
-    category = 'workspace_capacity';
-  } else if (/(penetration|security audit|vapt|infosec|compliance audit)/.test(lower)) {
+  if (/(penetration|security audit|vapt|infosec|compliance audit)/.test(lower)) {
     category = 'security_audit';
-  } else if (/(saas|license|subscription|renewal|seats)/.test(lower)) {
+  } else if (/(saas|license|subscription|renewal)/.test(lower)) {
     category = 'software_saas';
-  } else if (/(gpu|laptop|server|workstation node|monitor|macbook|hardware)/.test(lower)) {
+  } else if (/(gpu|laptop|desktop|server|workstation node|monitor|macbook|hardware)/.test(lower)) {
     category = 'hardware_it';
+  } else if (/(intern|desk|workspace|seat|office space|workstation|chair)/.test(lower)) {
+    category = 'workspace_capacity';
   }
 
-  // Cost extraction (supports INR 340000, ₹3,40,000, Rs. 50000)
-  let estimatedCostInr: number | null = null;
-  const costLineMatch = text.match(/Estimated Cost:\s*(?:INR|Rs\.?|₹)?\s*([\d,]+)/i);
-  const currencyMatch = text.match(/(?:INR|Rs\.?|₹)\s*([\d,]+)/i);
-  const chosenCost = costLineMatch?.[1] || currencyMatch?.[1];
-  if (chosenCost) {
-    const parsed = Number(chosenCost.replace(/,/g, ''));
-    if (Number.isFinite(parsed) && parsed > 0) {
-      estimatedCostInr = parsed;
-    }
-  }
+  // Cost extraction (supports INR 340000, ₹3,40,000, 50k, 2 lakh, Rs. 50000)
+  const { amount: estimatedCostInr } = parseMonetaryAmount(text);
 
-  // Quantity
-  let quantity: number | null = null;
-  const qtyLineMatch = text.match(/Quantity:\s*(\d+)/i);
-  const qtyTextMatch = text.match(/\b(\d+)\s+(?:units?|laptops?|desks?|chairs?|nodes?|packs?|seats?|interns?|audit)/i);
-  if (qtyLineMatch) {
-    quantity = Number(qtyLineMatch[1]);
-  } else if (qtyTextMatch) {
-    quantity = Number(qtyTextMatch[1]);
-  }
+  // Quantity & item
+  const { quantity, item: detectedItem } = parseQuantityAndItem(text);
 
   // Headcount impact
   const headcountMatch = text.match(/\b(\d+)\s+(?:incoming\s+|new\s+)?(?:interns?|hires?|employees?)/i);
@@ -107,40 +96,65 @@ export function ruleBasedParseRequest(rawText: string): ExtractedRequestDetails 
     else if (/(gpu|ml|engineering|server|api)/.test(lower)) department = 'Engineering';
     else if (/(security|audit|vapt|penetration)/.test(lower)) department = 'Security';
     else if (/(chair|facility|floor|desk)/.test(lower)) department = 'Facilities';
-    else if (/(stationery|marker|paper|ops)/.test(lower)) department = 'Operations';
+    else if (/(stationery|marker|paper|ops|operations)/.test(lower)) department = 'Operations';
+    else if (/\bit\b|software|saas/.test(lower)) department = 'IT';
   }
 
   // Vendor
-  const vendorLineMatch = text.match(/Vendor:\s*([^\n]+)/i);
-  const vendorFromMatch = text.match(/from\s+(?:approved vendor\s+)?([A-Z][A-Za-z0-9\s.&]+?(?:Systems|Interiors|India|Labs|SaaS|Supply|Pvt Ltd))/);
-  const vendorName = (vendorLineMatch?.[1] || vendorFromMatch?.[1] || '').trim();
+  const vendorName = matchKnownVendor(text);
 
   // Cost Center
   const ccMatch = text.match(/Cost Center:\s*([A-Z0-9-]+)/i) || text.match(/\b(CC-[A-Z0-9-]+)\b/);
   const costCenter = ccMatch ? ccMatch[1].toUpperCase() : '';
 
-  // Date
-  const dateLineMatch = text.match(/Needed By:\s*(\d{4}-\d{2}-\d{2})/i) || text.match(/\b(202\d-\d{2}-\d{2})\b/);
-  const neededByDate = dateLineMatch ? dateLineMatch[1] : '';
+  // Date (supports explicit YYYY-MM-DD and relative dates like "next Friday", "by Friday", "next week")
+  const { date: neededByDate } = resolveRelativeDate(text);
 
   // Priority
   const priorityLineMatch = text.match(/Priority:\s*(critical|high|normal|low)/i);
   let priority: RequestPriority = 'normal';
+  let hasExplicitPriority = false;
+  let prioritySignal = 'No priority mentioned in email (defaulted to Normal).';
+
+  const criticalWord = lower.match(/\bcritical\b/);
+  const highCue = lower.match(/\b(urgent|asap|immediately|soon|important|high priority|pre-launch)\b/);
+  const lowCue = lower.match(/\b(low priority|routine|replenishment)\b/);
+
   if (priorityLineMatch) {
     priority = priorityLineMatch[1].toLowerCase() as RequestPriority;
-  } else if (/(urgent|critical|asap|immediately)/.test(lower)) {
+    hasExplicitPriority = true;
+    prioritySignal = `Explicitly stated: "${priorityLineMatch[0]}"`;
+  } else if (criticalWord) {
     priority = 'critical';
-  } else if (/(low priority|routine|replenishment)/.test(lower)) {
-    priority = 'low';
-  } else if (/(soon|important|high priority|pre-launch)/.test(lower)) {
+    hasExplicitPriority = true;
+    prioritySignal = `Detected urgency keyword: "${criticalWord[0]}"`;
+  } else if (highCue) {
     priority = 'high';
+    hasExplicitPriority = true;
+    prioritySignal = `Detected urgency cue: "${highCue[0]}"`;
+  } else if (lowCue) {
+    priority = 'low';
+    hasExplicitPriority = true;
+    prioritySignal = `Detected routine cue: "${lowCue[0]}"`;
   }
 
   const urgencyMatch = text.match(/Reason for urgency:\s*([^\n]+)/i);
   const urgencyReason = urgencyMatch ? urgencyMatch[1].trim() : '';
 
   const justMatch = text.match(/Justification:\s*([^\n]+)/i);
-  const businessJustification = justMatch ? justMatch[1].trim() : '';
+  const becauseMatch = text.match(/\b(?:because|since)\s+([^.!?\n]+)/i);
+  const rawJust = justMatch?.[1]?.trim() || becauseMatch?.[1]?.trim() || '';
+  const businessJustification = rawJust
+    ? rawJust.charAt(0).toUpperCase() + rawJust.slice(1)
+    : '';
+
+  const synthesizedTitle =
+    detectedItem && quantity
+      ? `${quantity} ${detectedItem}${quantity > 1 ? 's' : ''}${department ? ` — ${department}` : ''}`
+      : detectedItem
+        ? `${detectedItem}${department ? ` — ${department}` : ''}`
+        : firstLine;
+  const title = (subjectMatch ? subjectMatch[1] : synthesizedTitle).slice(0, 96).trim();
 
   const includesSensitiveData =
     /(sensitive data:\s*yes|customer pii|production credentials|production auth|pii redaction|payroll)/.test(lower) &&
@@ -158,6 +172,8 @@ export function ruleBasedParseRequest(rawText: string): ExtractedRequestDetails 
     vendorName,
     neededByDate,
     priority,
+    hasExplicitPriority,
+    prioritySignal,
     urgencyReason,
     businessJustification,
     costCenter,
@@ -511,6 +527,10 @@ export function buildWorkflowPlan(
       !isBlocked &&
       (parallel?.waitingInParallel || !steps.some((s) => s.status === 'waiting_human'));
     const startedAt = isFirstWaiting ? nowIso : undefined;
+    const dueAt =
+      startedAt && slaHours > 0
+        ? new Date(Date.parse(startedAt) + slaHours * 3_600_000).toISOString()
+        : undefined;
     steps.push({
       id: `${requestId}-s${order}`,
       order,
@@ -531,6 +551,7 @@ export function buildWorkflowPlan(
       actualHoursSpent: 0,
       policyCitations: resolved.usedBackup ? [...citations, 'POL-DEL-06'] : citations,
       startedAt,
+      dueAt,
       parallelGroupId: parallel?.groupId,
       parallelBranch: parallel?.branch,
       parallelCriticalPathHoursSaved: parallel?.criticalPathHoursSaved,
@@ -694,14 +715,19 @@ export function applyWorkflowAction(
 
   const actorWaitingIdx = req.steps.findIndex(
     (s) =>
-      (s.status === 'waiting_human' || s.status === 'info_requested') &&
+      (s.status === 'waiting_human' ||
+        s.status === 'escalated_backup' ||
+        s.status === 'info_requested') &&
       s.activeApproverName?.toLowerCase() === actorName.toLowerCase()
   );
   const activeIdx =
     actorWaitingIdx >= 0
       ? actorWaitingIdx
       : req.steps.findIndex(
-          (s) => s.status === 'waiting_human' || s.status === 'info_requested'
+          (s) =>
+            s.status === 'waiting_human' ||
+            s.status === 'escalated_backup' ||
+            s.status === 'info_requested'
         );
   const currentStep = activeIdx >= 0 ? req.steps[activeIdx] : undefined;
 
@@ -885,6 +911,12 @@ export function applyWorkflowAction(
       throw new Error('Only workflows waiting for clarification can be resubmitted.');
     }
     currentStep.status = 'waiting_human';
+    currentStep.startedAt = nowIso;
+    currentStep.dueAt =
+      currentStep.slaHours > 0
+        ? new Date(Date.parse(nowIso) + currentStep.slaHours * 3_600_000).toISOString()
+        : undefined;
+    currentStep.reminderSentAt = undefined;
     currentStep.decisionNote = `Requestor replied: ${note.trim() || 'Additional details attached.'}`;
     req.status = 'in_review';
     req.pendingQuestion = undefined;
@@ -1002,6 +1034,10 @@ export function applyWorkflowAction(
         }
         nextStep.status = 'waiting_human';
         nextStep.startedAt = nowIso;
+        nextStep.dueAt =
+          nextStep.slaHours > 0
+            ? new Date(Date.parse(nowIso) + nextStep.slaHours * 3_600_000).toISOString()
+            : undefined;
         const resolved = nextStep.primaryApproverId
           ? resolveApproverWithBackup(approvers, nextStep.primaryApproverId)
           : undefined;
@@ -1410,6 +1446,195 @@ export function filterRequestsForRole(
         s.activeApproverId === role.id
     )
   );
+}
+
+export function findEligibleEscalationTarget(
+  step: WorkflowStep,
+  approvers: ApproverProfile[]
+): ApproverProfile | null {
+  const currentId = step.activeApproverId || step.primaryApproverId;
+  const visited = new Set<string>(currentId ? [currentId] : []);
+
+  const directBackupId =
+    step.backupApproverId ||
+    approvers.find((a) => a.id === step.primaryApproverId)?.backupApproverId;
+
+  if (directBackupId && !visited.has(directBackupId)) {
+    const directBackup = approvers.find((a) => a.id === directBackupId);
+    if (directBackup && directBackup.available) {
+      return directBackup;
+    }
+    if (directBackup) {
+      visited.add(directBackup.id);
+      // Walk backup chain to next authorized manager
+      let cursorId: string | null | undefined = directBackup.backupApproverId;
+      while (cursorId && !visited.has(cursorId)) {
+        visited.add(cursorId);
+        const candidate = approvers.find((a) => a.id === cursorId);
+        if (candidate && candidate.available) {
+          return candidate;
+        }
+        cursorId = candidate?.backupApproverId;
+      }
+    }
+  }
+
+  // Fallback to any available higher-limit authorized manager
+  return (
+    approvers
+      .filter((a) => a.available && !visited.has(a.id))
+      .sort((a, b) => b.maxApprovalLimitInr - a.maxApprovalLimitInr)[0] ?? null
+  );
+}
+
+export function evaluateSlaDeadlines(
+  requests: WorkflowRequest[],
+  approvers: ApproverProfile[],
+  nowIso: string = new Date().toISOString()
+): {
+  changedCount: number;
+  auditEntries: AuditLogEntry[];
+  notifications: NotificationRecord[];
+} {
+  const nowMs = Date.parse(nowIso);
+  const auditEntries: AuditLogEntry[] = [];
+  const notifications: NotificationRecord[] = [];
+  let changedCount = 0;
+
+  for (const req of requests) {
+    if (req.status !== 'in_review') continue;
+
+    for (const step of req.steps) {
+      if (
+        (step.status !== 'waiting_human' && step.status !== 'escalated_backup') ||
+        step.slaHours <= 0
+      ) {
+        continue;
+      }
+
+      if (!step.startedAt) {
+        step.startedAt = req.updatedAt || req.createdAt;
+        changedCount += 1;
+      }
+      if (!step.dueAt) {
+        const startMs = Date.parse(step.startedAt);
+        if (Number.isFinite(startMs)) {
+          step.dueAt = new Date(startMs + step.slaHours * 3_600_000).toISOString();
+          changedCount += 1;
+        }
+      }
+
+      const startMs = Date.parse(step.startedAt);
+      const dueMs = step.dueAt ? Date.parse(step.dueAt) : NaN;
+      if (!Number.isFinite(startMs) || !Number.isFinite(dueMs)) continue;
+
+      const elapsedHours = Math.max(0, (nowMs - startMs) / 3_600_000);
+      const reminderThresholdHours = step.slaHours * 0.75;
+
+      // 1. Pre-deadline reminder (e.g. at 3h of a 4h deadline)
+      if (
+        elapsedHours >= reminderThresholdHours &&
+        nowMs < dueMs &&
+        !step.reminderSentAt
+      ) {
+        step.reminderSentAt = nowIso;
+        changedCount += 1;
+
+        const activeApprover = approvers.find((a) => a.id === step.activeApproverId);
+        const remainingHrs = Math.max(0.1, Number(((dueMs - nowMs) / 3_600_000).toFixed(1)));
+        notifications.push({
+          id: `ntf-${Date.now()}-${Math.floor(Math.random() * 10000)}-${notifications.length}`,
+          requestId: req.id,
+          recipientEmail: activeApprover?.email || 'ops@example.com',
+          recipientName: step.activeApproverName || 'Approver',
+          channel: 'email_sim',
+          subject: `SLA Reminder: ${req.code} due in ${remainingHrs}h`,
+          message: `${req.extracted.title} at ${step.title} is approaching its ${step.slaHours}h deadline (${remainingHrs}h remaining).`,
+          sentAt: nowIso,
+          kind: 'approval_needed',
+        });
+        auditEntries.push({
+          id: `aud-${Date.now()}-${Math.floor(Math.random() * 10000)}-${auditEntries.length}`,
+          requestId: req.id,
+          requestTitle: req.extracted.title,
+          timestamp: nowIso,
+          action: 'policy_evaluated',
+          actorName: 'SLA Monitor',
+          actorRole: 'Automatic Reminder',
+          department: step.department,
+          stageTitle: step.title,
+          policyId: 'POL-DEL-06',
+          explanation: `Pre-deadline reminder sent to ${step.activeApproverName || 'Approver'} (${remainingHrs}h remaining before ${step.slaHours}h SLA).`,
+        });
+      }
+
+      // 2. Automatic escalation when deadline expires (prevent duplicate escalations)
+      if (nowMs >= dueMs && !step.escalatedAt && !step.usedBackup) {
+        const target = findEligibleEscalationTarget(step, approvers);
+        if (!target) continue;
+
+        const originalApprover = step.activeApproverName || step.primaryApproverName || 'Primary Approver';
+        const reason = `No decision within ${step.slaHours}h SLA deadline; automatically escalated to ${target.name}.`;
+
+        step.escalatedFromApproverName = originalApprover;
+        step.activeApproverId = target.id;
+        step.activeApproverName = target.name;
+        step.usedBackup = true;
+        step.status = 'escalated_backup';
+        step.escalatedAt = nowIso;
+        step.escalationReason = reason;
+        step.actualHoursSpent = Number(Math.max(step.actualHoursSpent, elapsedHours).toFixed(1));
+        if (!step.policyCitations.includes('POL-DEL-06')) {
+          step.policyCitations.push('POL-DEL-06');
+        }
+        step.decisionNote = reason;
+        req.updatedAt = nowIso;
+        changedCount += 1;
+
+        notifications.push(
+          {
+            id: `ntf-${Date.now()}-${Math.floor(Math.random() * 10000)}-${notifications.length}`,
+            requestId: req.id,
+            recipientEmail: target.email,
+            recipientName: target.name,
+            channel: 'email_sim',
+            subject: `Escalated to You: ${req.code} (${step.title})`,
+            message: `${req.extracted.title} was escalated from ${originalApprover} after exceeding the ${step.slaHours}h SLA.`,
+            sentAt: nowIso,
+            kind: 'escalation',
+          },
+          {
+            id: `ntf-${Date.now()}-${Math.floor(Math.random() * 10000)}-${notifications.length + 1}`,
+            requestId: req.id,
+            recipientEmail: req.extracted.requestorEmail || 'ops@example.com',
+            recipientName: req.extracted.requestorName,
+            channel: 'email_sim',
+            subject: `Update: ${req.code} escalated to ${target.name}`,
+            message: `Your request at ${step.title} exceeded its ${step.slaHours}h deadline with ${originalApprover} and was automatically forwarded to ${target.name}.`,
+            sentAt: nowIso,
+            kind: 'escalation',
+          }
+        );
+
+        auditEntries.push({
+          id: `aud-${Date.now()}-${Math.floor(Math.random() * 10000)}-${auditEntries.length}`,
+          requestId: req.id,
+          requestTitle: req.extracted.title,
+          timestamp: nowIso,
+          action: 'backup_escalated',
+          actorName: 'SLA Monitor',
+          actorRole: 'Automatic Escalation',
+          department: step.department,
+          stageTitle: step.title,
+          policyId: 'POL-DEL-06',
+          explanation: `Original approver: ${originalApprover}. Backup/Manager: ${target.name}. Reason: ${reason}`,
+          durationHours: step.actualHoursSpent,
+        });
+      }
+    }
+  }
+
+  return { changedCount, auditEntries, notifications };
 }
 
 export function canActOnStep(step: WorkflowStep | undefined, role: ActiveRoleContext): boolean {

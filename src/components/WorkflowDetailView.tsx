@@ -52,6 +52,20 @@ interface WorkflowDetailViewProps {
   onPrintReport: () => void;
 }
 
+function formatRemainingSla(dueAt?: string): { text: string; overdue: boolean } | null {
+  if (!dueAt) return null;
+  const dueMs = Date.parse(dueAt);
+  if (!Number.isFinite(dueMs)) return null;
+  const diffMs = dueMs - Date.now();
+  const absMins = Math.round(Math.abs(diffMs) / 60_000);
+  const hrs = Math.floor(absMins / 60);
+  const mins = absMins % 60;
+  const label = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+  return diffMs >= 0
+    ? { text: `${label} left`, overdue: false }
+    : { text: `Overdue by ${label}`, overdue: true };
+}
+
 export function WorkflowDetailView({
   request,
   auditLogs,
@@ -64,10 +78,15 @@ export function WorkflowDetailView({
 }: WorkflowDetailViewProps) {
   const { workflowStatus, stepStatus } = useI18n();
   const waitingSteps = request.steps.filter(
-    (s) => s.status === 'waiting_human' || s.status === 'info_requested'
+    (s) =>
+      s.status === 'waiting_human' ||
+      s.status === 'escalated_backup' ||
+      s.status === 'info_requested'
   );
   const activeStep =
-    waitingSteps.find((step) => canActOnStep(step, activeRole)) ?? waitingSteps[0];
+    waitingSteps.find((step) => step.activeApproverId === activeRole.id) ??
+    waitingSteps.find((step) => canActOnStep(step, activeRole)) ??
+    waitingSteps[0];
   const [note, setNote] = useState('');
   const [busyAction, setBusyAction] = useState<WorkflowActionType | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -84,7 +103,16 @@ export function WorkflowDetailView({
   const hoursSaved = Math.max(0, Math.round(request.baselineManualHours - totalElapsedHours));
   const statusMeta = WORKFLOW_STATUS_META[request.status];
   const priorityMeta = PRIORITY_META[request.extracted.priority];
-  const canAuthorizeStep = canActOnStep(activeStep, activeRole);
+  const isAdminAssignedToStep =
+    Boolean(activeStep) &&
+    (activeStep?.activeApproverId === activeRole.id ||
+      activeStep?.activeApproverName?.toLowerCase() === activeRole.actorName.toLowerCase());
+  const canAuthorizeStep =
+    activeRole.mode === 'approver'
+      ? Boolean(activeStep) && activeStep?.activeApproverId === activeRole.id
+      : activeRole.mode === 'admin_auditor'
+        ? isAdminAssignedToStep
+        : false;
   const canReplyInfo =
     request.status === 'info_needed' &&
     (activeRole.mode === 'admin_auditor' ||
@@ -248,45 +276,47 @@ export function WorkflowDetailView({
           <span>Back to Workflows</span>
         </button>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={playTrace}
-            disabled={isTracePlaying}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap shrink-0"
-          >
-            <Play className="h-3.5 w-3.5" />
-            <span>{isTracePlaying ? 'Tracing...' : 'Play Live Trace'}</span>
-          </button>
-          {isTracePlaying && (
+        {activeRole.mode === 'admin_auditor' && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={toggleTracePause}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              onClick={playTrace}
+              disabled={isTracePlaying}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap shrink-0"
             >
-              <Pause className="h-3.5 w-3.5" />
-              <span>{isTracePaused ? 'Resume' : 'Pause'}</span>
+              <Play className="h-3.5 w-3.5" />
+              <span>{isTracePlaying ? 'Tracing...' : 'Play Live Trace'}</span>
             </button>
-          )}
-          {timelineRef.current && (
+            {isTracePlaying && (
+              <button
+                type="button"
+                onClick={toggleTracePause}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Pause className="h-3.5 w-3.5" />
+                <span>{isTracePaused ? 'Resume' : 'Pause'}</span>
+              </button>
+            )}
+            {timelineRef.current && (
+              <button
+                type="button"
+                onClick={resetTrace}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Reset</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={resetTrace}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              onClick={onPrintReport}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>Reset</span>
+              <Printer className="h-3.5 w-3.5" />
+              <span>Print Report</span>
             </button>
-          )}
-          <button
-            type="button"
-            onClick={onPrintReport}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-          >
-            <Printer className="h-3.5 w-3.5" />
-            <span>Print Report</span>
-          </button>
-        </div>
+          </div>
+        )}
       </div>
 
       {/* Summary Header */}
@@ -448,24 +478,19 @@ export function WorkflowDetailView({
                   </button>
                 ) : (
                   <>
-                    <HoldButton
-                      variant="green"
-                      icon={CheckCircle2}
-                      holdDuration={900}
-                      resetAfter={0}
+                    <button
+                      type="button"
+                      onClick={() => handleRun('approve')}
                       disabled={busyAction !== null}
-                      onHoldComplete={() => handleRun('approve')}
-                      holdingLabel="Keep holding"
-                      completeLabel="Approved"
-                      className="min-w-44 whitespace-nowrap"
+                      className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-1"
                     >
                       {busyAction === 'approve' ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : (
                         <CheckCircle2 className="h-3.5 w-3.5" />
                       )}
-                      <span>Hold to Approve</span>
-                    </HoldButton>
+                      <span>{busyAction === 'approve' ? 'Approving...' : 'Approve'}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleRun('request_info')}
@@ -485,19 +510,21 @@ export function WorkflowDetailView({
                         <span>Escalate to Backup ({activeStep.backupApproverName})</span>
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => handleRun('simulate_sla_timeout')}
-                      disabled={busyAction !== null}
-                      className="inline-flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60 whitespace-nowrap shrink-0"
-                    >
-                      {busyAction === 'simulate_sla_timeout' ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <TimerOff className="h-3.5 w-3.5" />
-                      )}
-                      <span>Simulate SLA Timeout</span>
-                    </button>
+                    {activeRole.mode === 'admin_auditor' && (
+                      <button
+                        type="button"
+                        onClick={() => handleRun('simulate_sla_timeout')}
+                        disabled={busyAction !== null}
+                        className="inline-flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60 whitespace-nowrap shrink-0"
+                      >
+                        {busyAction === 'simulate_sla_timeout' ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <TimerOff className="h-3.5 w-3.5" />
+                        )}
+                        <span>Simulate SLA Timeout</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleRun('reject')}
@@ -620,11 +647,44 @@ export function WorkflowDetailView({
                               }`}
                             >
                               <Clock className="h-3 w-3" />
-                              {step.actualHoursSpent}h / {step.slaHours}h SLA
+                              Actual: {step.actualHoursSpent}h
+                              {step.predictedWaitHours !== undefined
+                                ? ` · Predicted: ${step.predictedWaitHours}h`
+                                : ''}
+                              {` / ${step.slaHours}h SLA`}
                             </span>
+                            {(step.status === 'waiting_human' || step.status === 'escalated_backup') &&
+                              (() => {
+                                const rem = formatRemainingSla(step.dueAt);
+                                if (!rem) return null;
+                                return (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span
+                                      className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                                        rem.overdue
+                                          ? 'bg-red-50 text-red-700'
+                                          : 'bg-blue-50 text-blue-700'
+                                      }`}
+                                    >
+                                      {rem.text}
+                                    </span>
+                                  </>
+                                );
+                              })()}
                           </>
                         )}
                       </div>
+
+                      {step.status === 'escalated_backup' && (
+                        <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900">
+                          <span className="font-semibold">Escalated to Backup:</span>{' '}
+                          Forwarded from {step.escalatedFromApproverName || step.primaryApproverName} to{' '}
+                          <strong>{step.activeApproverName}</strong>
+                          {step.escalatedAt ? ` at ${formatTimestamp(step.escalatedAt)}` : ''}
+                          {step.escalationReason ? ` — ${step.escalationReason}` : ''}
+                        </div>
+                      )}
 
                       {step.toolName && (
                         <div className="rounded-lg bg-slate-50 p-2.5 text-xs text-slate-700">

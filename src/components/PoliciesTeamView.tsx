@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -17,8 +17,10 @@ import type {
   PolicyRule,
   RequestCategory,
   VendorRecord,
+  WorkflowRequest,
 } from '../shared/types';
 import { formatInr } from '../shared/workflowEngine';
+import { computeApproverWorkloads } from '../shared/workloadTracker';
 import { CATEGORY_LABELS } from './formatters';
 import { prefersReducedMotion } from './motion';
 
@@ -27,9 +29,15 @@ interface PoliciesTeamViewProps {
   approvers: ApproverProfile[];
   budgets: BudgetAccount[];
   vendors: VendorRecord[];
+  requests?: WorkflowRequest[];
   autoRedactContact: boolean;
   activeRole: ActiveRoleContext;
   onToggleAvailability: (approverId: string, available: boolean) => Promise<void>;
+  onDelegateWorkload?: (
+    approverId: string,
+    backupApproverId: string,
+    requestIds: string[]
+  ) => Promise<void>;
   onUpdatePolicy: (
     policyId: string,
     updates: { thresholdAmountInr?: number; slaHoursDefault?: number }
@@ -49,15 +57,20 @@ export function PoliciesTeamView({
   approvers,
   budgets,
   vendors,
+  requests = [],
   autoRedactContact,
   activeRole,
   onToggleAvailability,
+  onDelegateWorkload,
   onUpdatePolicy,
   onAddVendor,
   onUpdateVendor,
   onTogglePrivacy,
 }: PoliciesTeamViewProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [delegateBusyId, setDelegateBusyId] = useState<string | null>(null);
+  const [queueThreshold, setQueueThreshold] = useState<number>(3);
+  const [workloadError, setWorkloadError] = useState<string | null>(null);
   const [editingPolicyId, setEditingPolicyId] = useState<string | null>(null);
   const [draftThreshold, setDraftThreshold] = useState('');
   const [draftSla, setDraftSla] = useState('');
@@ -70,6 +83,33 @@ export function PoliciesTeamView({
   const [newVendorRisk, setNewVendorRisk] =
     useState<VendorRecord['riskTier']>('medium');
   const [newVendorContract, setNewVendorContract] = useState('');
+
+  const workloads = useMemo(
+    () => computeApproverWorkloads(approvers, requests, queueThreshold),
+    [approvers, requests, queueThreshold]
+  );
+  const workloadByApprover = useMemo(
+    () => new Map(workloads.map((w) => [w.approverId, w])),
+    [workloads]
+  );
+  const overloadedApprovers = workloads.filter((w) => w.isOverloaded);
+
+  const handleConfirmDelegation = async (
+    approverId: string,
+    backupApproverId: string,
+    requestIds: string[]
+  ) => {
+    if (!onDelegateWorkload) return;
+    setWorkloadError(null);
+    setDelegateBusyId(approverId);
+    try {
+      await onDelegateWorkload(approverId, backupApproverId, requestIds);
+    } catch (err) {
+      setWorkloadError(err instanceof Error ? err.message : 'Unable to delegate workload.');
+    } finally {
+      setDelegateBusyId(null);
+    }
+  };
 
   const canEditPolicies = activeRole.mode === 'admin_auditor';
   const canManageVendors =
@@ -180,14 +220,90 @@ export function PoliciesTeamView({
     <div className="space-y-6">
       {/* Approver Availability & Backup Delegation */}
       <section className="rounded-xl border border-slate-200 bg-white">
-        <div className="border-b border-slate-200 px-5 py-4">
-          <h2 className="text-base font-semibold text-slate-900">
-            Approver Availability & Backup Delegation (POL-DEL-06)
-          </h2>
-          <p className="text-xs text-slate-500">
-            Mark any primary approver unavailable to immediately reassign waiting workflow steps to their configured Backup Approver.
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Approver Workload, Availability &amp; Backup Delegation (POL-DEL-06)
+            </h2>
+            <p className="text-xs text-slate-500">
+              Tracks pending queues and average response times to detect overload and recommend safe backup delegation.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 text-xs">
+            <label htmlFor="overload-threshold" className="font-medium text-slate-600">
+              Overload threshold:
+            </label>
+            <select
+              id="overload-threshold"
+              value={queueThreshold}
+              onChange={(e) => setQueueThreshold(Number(e.target.value))}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-blue-700 focus:outline-none"
+            >
+              {[1, 2, 3, 4, 5].map((n) => (
+                <option key={n} value={n}>
+                  {n} pending
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
+
+        {overloadedApprovers.length > 0 && (
+          <div className="border-b border-amber-200 bg-amber-50/70 px-5 py-3">
+            <p className="text-xs font-semibold text-amber-900">
+              Overload Detected ({overloadedApprovers.length} approver{overloadedApprovers.length > 1 ? 's' : ''})
+            </p>
+            <div className="mt-2 space-y-2">
+              {overloadedApprovers.map((w) => {
+                const apr = approvers.find((a) => a.id === w.approverId);
+                return (
+                  <div
+                    key={w.approverId}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-white px-3.5 py-2.5 text-xs"
+                  >
+                    <div>
+                      <span className="font-semibold text-slate-900">{apr?.name}</span>
+                      <span className="text-slate-600">
+                        {' '}
+                        — {w.overloadReasons.join(' · ')}
+                      </span>
+                      {w.recommendedBackup && (
+                        <p className="mt-0.5 text-[11px] text-blue-700">
+                          Recommended backup: <strong>{w.recommendedBackup.name}</strong> (limit{' '}
+                          {formatInr(w.recommendedBackup.maxApprovalLimitInr)}, {w.delegatableRequestIds.length} eligible request
+                          {w.delegatableRequestIds.length > 1 ? 's' : ''})
+                        </p>
+                      )}
+                    </div>
+                    {canEditPolicies && w.recommendedBackup && onDelegateWorkload && (
+                      <button
+                        type="button"
+                        disabled={delegateBusyId === w.approverId}
+                        onClick={() =>
+                          handleConfirmDelegation(
+                            w.approverId,
+                            w.recommendedBackup!.id,
+                            w.delegatableRequestIds
+                          )
+                        }
+                        className="rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap shrink-0"
+                      >
+                        {delegateBusyId === w.approverId
+                          ? 'Delegating...'
+                          : `Confirm Delegation to ${w.recommendedBackup.name}`}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {workloadError && (
+              <p role="alert" className="mt-2 text-xs font-medium text-red-700">
+                {workloadError}
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
@@ -195,6 +311,8 @@ export function PoliciesTeamView({
               <tr className="border-b border-slate-100 text-slate-500">
                 <th className="px-5 py-3 font-medium">Approver</th>
                 <th className="px-4 py-3 font-medium">Role / Department</th>
+                <th className="px-4 py-3 font-medium">Queue / Avg Time</th>
+                <th className="px-4 py-3 font-medium">Workload</th>
                 <th className="px-4 py-3 font-medium">Backup Approver 2</th>
                 <th className="px-4 py-3 text-right font-medium">Approval Limit</th>
                 <th className="px-4 py-3 font-medium">Status</th>
@@ -204,6 +322,13 @@ export function PoliciesTeamView({
             <tbody className="divide-y divide-slate-100">
               {approvers.map((apr) => {
                 const backup = approvers.find((b) => b.id === apr.backupApproverId);
+                const wl = workloadByApprover.get(apr.id);
+                const workloadClass =
+                  wl?.workloadLevel === 'High'
+                    ? 'bg-red-50 text-red-700'
+                    : wl?.workloadLevel === 'Medium'
+                      ? 'bg-amber-50 text-amber-800'
+                      : 'bg-emerald-50 text-emerald-700';
                 return (
                   <tr key={apr.id} className="hover:bg-slate-50/60">
                     <td className="px-5 py-3.5 whitespace-nowrap">
@@ -212,6 +337,16 @@ export function PoliciesTeamView({
                     </td>
                     <td className="px-4 py-3.5 text-slate-700 whitespace-nowrap">
                       {apr.roleTitle} · {apr.department}
+                    </td>
+                    <td className="px-4 py-3.5 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                      {wl?.pendingCount ?? 0} pending · {wl?.avgResponseHours ?? 0}h avg
+                    </td>
+                    <td className="px-4 py-3.5 whitespace-nowrap">
+                      <span
+                        className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold ${workloadClass}`}
+                      >
+                        {wl?.workloadLevel ?? 'Low'}
+                      </span>
                     </td>
                     <td className="px-4 py-3.5 text-slate-700 whitespace-nowrap">
                       {backup ? backup.name : '—'}

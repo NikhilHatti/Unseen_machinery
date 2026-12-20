@@ -117,6 +117,8 @@ export interface ExtractedRequestDetails {
   vendorName: string;
   neededByDate: string;
   priority: RequestPriority;
+  hasExplicitPriority?: boolean;
+  prioritySignal?: string;
   urgencyReason: string;
   businessJustification: string;
   costCenter: string;
@@ -171,8 +173,14 @@ export interface WorkflowStep {
   usedBackup: boolean;
   slaHours: number;
   actualHoursSpent: number;
+  predictedWaitHours?: number;
   policyCitations: string[];
   startedAt?: string;
+  dueAt?: string;
+  reminderSentAt?: string;
+  escalatedAt?: string;
+  escalatedFromApproverName?: string;
+  escalationReason?: string;
   completedAt?: string;
   decisionNote?: string;
   escalationPath: string;
@@ -234,6 +242,46 @@ export interface WorkflowRequest {
   criticalEscalationNote?: string;
   privacyRedacted?: boolean;
   redactedAt?: string;
+  shadowSimulation?: ShadowSimulationReport;
+}
+
+export interface ShadowStepPrediction {
+  stepId: string;
+  stepTitle: string;
+  department: string;
+  predictedWaitHours: number;
+  slaHours: number;
+  queueDepth: number;
+  latencyRangeLabel: string;
+  isBottleneck: boolean;
+  reason: string;
+  policyCitations: string[];
+}
+
+export interface ShadowOptimization {
+  id: string;
+  title: string;
+  description: string;
+  policyId: string;
+  policyCitation: string;
+  originalHours: number;
+  optimizedHours: number;
+  hoursSaved: number;
+  patch: Partial<Pick<ExtractedRequestDetails, 'vendorName' | 'priority' | 'urgencyReason'>>;
+}
+
+export interface ShadowSimulationReport {
+  simulatedAt: string;
+  historicalSampleSize: number;
+  totalEstimatedHours: number;
+  estimatedCompletionLabel: string;
+  slaBreachProbability: number;
+  riskLevel: 'high' | 'medium' | 'low';
+  bottleneckStep: ShadowStepPrediction | null;
+  stepPredictions: ShadowStepPrediction[];
+  optimization: ShadowOptimization | null;
+  appliedOptimizationId?: string;
+  appliedPolicyCitation?: string;
 }
 
 export interface BottleneckInsight {

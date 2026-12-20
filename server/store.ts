@@ -1,5 +1,3 @@
-import fs from 'fs';
-import path from 'path';
 import {
   SEED_APPROVERS,
   SEED_BUDGETS,
@@ -19,8 +17,10 @@ import type {
   VendorRecord,
   WorkflowRequest,
 } from '../src/shared/types';
+import { connectDb, getCollections, type UserDocument } from './db';
 
-interface PersistedStore {
+export interface PersistedStore {
+  users: UserDocument[];
   requests: WorkflowRequest[];
   auditLogs: AuditLogEntry[];
   notifications: NotificationRecord[];
@@ -32,77 +32,288 @@ interface PersistedStore {
   autoRedactContact: boolean;
 }
 
-const DATA_DIR = path.resolve(process.cwd(), '.data');
-const STORE_PATH = path.resolve(DATA_DIR, 'flowledger-store.json');
+const SEED_EMPLOYEES_AND_ADMINS: UserDocument[] = [
+  {
+    id: 'role-admin-mehta',
+    roleKey: 'admin',
+    name: 'Arjun Mehta',
+    email: 'arjun.mehta@meridian.in',
+    roleTitle: 'Director · Meridian Components',
+    department: 'Management',
+  },
+  {
+    id: 'role-admin-audit',
+    roleKey: 'admin',
+    name: 'Admin / Auditor',
+    email: 'audit@meridian.in',
+    roleTitle: 'Governance Auditor',
+    department: 'Management',
+  },
+  {
+    id: 'role-admin',
+    roleKey: 'admin',
+    name: 'Admin / Auditor',
+    email: 'audit@example.com',
+    roleTitle: 'Governance Auditor',
+    department: 'Management',
+  },
+  {
+    id: 'role-rohan',
+    roleKey: 'employee',
+    name: 'Rohan Desai',
+    email: 'rohan.desai@meridian.in',
+    roleTitle: 'Engineering Tester',
+    department: 'Engineering',
+  },
+  {
+    id: 'role-neha',
+    roleKey: 'employee',
+    name: 'Neha Kulkarni',
+    email: 'neha.kulkarni@meridian.in',
+    roleTitle: 'Engineering Developer',
+    department: 'Engineering',
+  },
+  {
+    id: 'role-imran',
+    roleKey: 'employee',
+    name: 'Imran Shaikh',
+    email: 'imran.shaikh@meridian.in',
+    roleTitle: 'Operations Coordinator',
+    department: 'Operations',
+  },
+  {
+    id: 'role-kiran',
+    roleKey: 'employee',
+    name: 'Kiran Patil',
+    email: 'kiran.patil@meridian.in',
+    roleTitle: 'Admin Coordinator',
+    department: 'Admin',
+  },
+  {
+    id: 'role-nayeem',
+    roleKey: 'employee',
+    name: 'Nayeem Khan',
+    email: 'nayeem.hr@example.com',
+    roleTitle: 'HR Requestor',
+    department: 'HR & People',
+  },
+];
 
-function createSeedStore(): PersistedStore {
+function buildSeedUsers(): UserDocument[] {
+  const approverUsers: UserDocument[] = SEED_APPROVERS.map((apr) => ({
+    id: apr.id,
+    roleKey: 'approver',
+    name: apr.name,
+    email: apr.email,
+    roleTitle: apr.roleTitle,
+    department: apr.department,
+    backupApproverId: apr.backupApproverId,
+    available: apr.available,
+    unavailableReason: apr.unavailableReason,
+    maxApprovalLimitInr: apr.maxApprovalLimitInr,
+  }));
+  return [...SEED_EMPLOYEES_AND_ADMINS, ...approverUsers];
+}
+
+function toApproverProfiles(users: UserDocument[]): ApproverProfile[] {
+  return users
+    .filter((u) => u.roleKey === 'approver')
+    .map((u) => ({
+      id: u.id,
+      name: u.name,
+      roleTitle: u.roleTitle,
+      department: u.department,
+      email: u.email,
+      backupApproverId: u.backupApproverId ?? null,
+      available: u.available ?? true,
+      unavailableReason: u.unavailableReason,
+      maxApprovalLimitInr: u.maxApprovalLimitInr ?? 100000,
+    }));
+}
+
+function stripMongoId<T extends object>(doc: T & { _id?: unknown }): T {
+  const { _id: _ignored, ...rest } = doc;
+  return rest as T;
+}
+
+async function seedEmptyCollections(): Promise<void> {
+  const cols = getCollections();
+
+  const [userCount, reqCount, polCount, auditCount, noticeCount, budgetCount, vendorCount] =
+    await Promise.all([
+      cols.users.countDocuments(),
+      cols.requests.countDocuments(),
+      cols.policies.countDocuments(),
+      cols.auditLogs.countDocuments(),
+      cols.notifications.countDocuments(),
+      cols.budgets.countDocuments(),
+      cols.vendors.countDocuments(),
+    ]);
+
+  // Seed only when the database is empty so existing records persist across restarts.
+  // Keep minimal realistic seed data (2 active requests) so each role stays uncluttered.
+  if (
+    userCount === 0 &&
+    reqCount === 0 &&
+    polCount === 0 &&
+    auditCount === 0 &&
+    noticeCount === 0 &&
+    budgetCount === 0 &&
+    vendorCount === 0
+  ) {
+    const seedUsers = buildSeedUsers();
+    const minimalRequests = SEED_REQUESTS.filter(
+      (r) => r.code === 'WF-2026-101' || r.code === 'WF-2026-103'
+    );
+    const minimalRequestIds = new Set(minimalRequests.map((r) => r.id));
+    const minimalAuditLogs = SEED_AUDIT_LOGS.filter((l) => minimalRequestIds.has(l.requestId));
+    const minimalNotifications = SEED_NOTIFICATIONS.filter((n) => minimalRequestIds.has(n.requestId));
+
+    if (seedUsers.length > 0) await cols.users.insertMany(structuredClone(seedUsers));
+    if (minimalRequests.length > 0) await cols.requests.insertMany(structuredClone(minimalRequests));
+    if (SEED_POLICIES.length > 0) await cols.policies.insertMany(structuredClone(SEED_POLICIES));
+    if (minimalAuditLogs.length > 0) await cols.auditLogs.insertMany(structuredClone(minimalAuditLogs));
+    if (minimalNotifications.length > 0) {
+      await cols.notifications.insertMany(structuredClone(minimalNotifications));
+    }
+    if (SEED_BUDGETS.length > 0) await cols.budgets.insertMany(structuredClone(SEED_BUDGETS));
+    if (SEED_VENDORS.length > 0) await cols.vendors.insertMany(structuredClone(SEED_VENDORS));
+    await cols.settings.updateOne(
+      { _id: 'workspace' },
+      { $setOnInsert: { appliedFixIds: [], autoRedactContact: true } },
+      { upsert: true }
+    );
+  }
+}
+
+export async function loadStore(): Promise<PersistedStore> {
+  await connectDb();
+  await seedEmptyCollections();
+
+  const cols = getCollections();
+  const [usersRaw, requestsRaw, policiesRaw, auditRaw, noticesRaw, budgetsRaw, vendorsRaw, settingsDoc] =
+    await Promise.all([
+      cols.users.find({}).toArray(),
+      cols.requests.find({}).toArray(),
+      cols.policies.find({}).toArray(),
+      cols.auditLogs.find({}).toArray(),
+      cols.notifications.find({}).toArray(),
+      cols.budgets.find({}).toArray(),
+      cols.vendors.find({}).toArray(),
+      cols.settings.findOne({ _id: 'workspace' }),
+    ]);
+
+  const users = usersRaw.map(stripMongoId);
+  const approvers = toApproverProfiles(users);
+
   return {
-    requests: structuredClone(SEED_REQUESTS),
-    auditLogs: structuredClone(SEED_AUDIT_LOGS),
-    notifications: structuredClone(SEED_NOTIFICATIONS),
-    policies: structuredClone(SEED_POLICIES),
-    approvers: structuredClone(SEED_APPROVERS),
-    budgets: structuredClone(SEED_BUDGETS),
-    vendors: structuredClone(SEED_VENDORS),
-    appliedFixIds: [],
-    autoRedactContact: true,
+    users,
+    requests: requestsRaw.map(stripMongoId),
+    policies: policiesRaw.map(stripMongoId),
+    auditLogs: auditRaw.map(stripMongoId),
+    notifications: noticesRaw.map(stripMongoId),
+    budgets: budgetsRaw.map(stripMongoId),
+    vendors: vendorsRaw.map(stripMongoId),
+    approvers,
+    appliedFixIds: settingsDoc?.appliedFixIds ?? [],
+    autoRedactContact:
+      typeof settingsDoc?.autoRedactContact === 'boolean' ? settingsDoc.autoRedactContact : true,
   };
 }
 
-let memoryStore: PersistedStore | null = null;
+export async function saveStore(store: PersistedStore): Promise<void> {
+  await connectDb();
+  const cols = getCollections();
 
-function ensureDataDir(): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-}
+  // Sync approver availability/metadata updates back into the users collection
+  const approverById = new Map(store.approvers.map((a) => [a.id, a]));
+  const updatedUsers: UserDocument[] = store.users.map((u) => {
+    if (u.roleKey !== 'approver') return u;
+    const matched = approverById.get(u.id);
+    if (!matched) return u;
+    return {
+      ...u,
+      available: matched.available,
+      unavailableReason: matched.unavailableReason,
+      backupApproverId: matched.backupApproverId,
+      maxApprovalLimitInr: matched.maxApprovalLimitInr,
+    };
+  });
 
-export function loadStore(): PersistedStore {
-  if (memoryStore) return memoryStore;
-  try {
-    if (STORE_PATH.startsWith(DATA_DIR + path.sep) && fs.existsSync(STORE_PATH)) {
-      const raw = fs.readFileSync(STORE_PATH, 'utf-8');
-      const parsed = JSON.parse(raw) as Partial<PersistedStore>;
-      if (parsed && Array.isArray(parsed.requests) && Array.isArray(parsed.approvers)) {
-        memoryStore = {
-          requests: parsed.requests,
-          auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
-          notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
-          policies: Array.isArray(parsed.policies) ? parsed.policies : structuredClone(SEED_POLICIES),
-          approvers: parsed.approvers,
-          budgets: Array.isArray(parsed.budgets) ? parsed.budgets : structuredClone(SEED_BUDGETS),
-          vendors: Array.isArray(parsed.vendors) ? parsed.vendors : structuredClone(SEED_VENDORS),
-          appliedFixIds: Array.isArray(parsed.appliedFixIds) ? parsed.appliedFixIds : [],
-          autoRedactContact:
-            typeof parsed.autoRedactContact === 'boolean' ? parsed.autoRedactContact : true,
-        };
-        return memoryStore;
+  await Promise.all([
+    (async () => {
+      await cols.users.deleteMany({});
+      if (updatedUsers.length > 0) await cols.users.insertMany(structuredClone(updatedUsers));
+    })(),
+    (async () => {
+      await cols.requests.deleteMany({});
+      if (store.requests.length > 0) await cols.requests.insertMany(structuredClone(store.requests));
+    })(),
+    (async () => {
+      await cols.policies.deleteMany({});
+      if (store.policies.length > 0) await cols.policies.insertMany(structuredClone(store.policies));
+    })(),
+    (async () => {
+      await cols.auditLogs.deleteMany({});
+      if (store.auditLogs.length > 0) await cols.auditLogs.insertMany(structuredClone(store.auditLogs));
+    })(),
+    (async () => {
+      await cols.notifications.deleteMany({});
+      if (store.notifications.length > 0) {
+        await cols.notifications.insertMany(structuredClone(store.notifications));
       }
-    }
-  } catch {
-    // Fall back to fresh seeded state if file is unreadable
-  }
-  memoryStore = createSeedStore();
-  saveStore(memoryStore);
-  return memoryStore;
+    })(),
+    (async () => {
+      await cols.budgets.deleteMany({});
+      if (store.budgets.length > 0) await cols.budgets.insertMany(structuredClone(store.budgets));
+    })(),
+    (async () => {
+      await cols.vendors.deleteMany({});
+      if (store.vendors.length > 0) await cols.vendors.insertMany(structuredClone(store.vendors));
+    })(),
+    cols.settings.updateOne(
+      { _id: 'workspace' },
+      {
+        $set: {
+          appliedFixIds: store.appliedFixIds,
+          autoRedactContact: store.autoRedactContact,
+        },
+      },
+      { upsert: true }
+    ),
+  ]);
 }
 
-export function saveStore(store: PersistedStore): void {
-  memoryStore = store;
-  try {
-    ensureDataDir();
-    if (STORE_PATH.startsWith(DATA_DIR + path.sep)) {
-      fs.writeFileSync(STORE_PATH, JSON.stringify(store, null, 2), 'utf-8');
-    }
-  } catch {
-    // Continue with in-memory store if disk write is restricted
-  }
+export async function resetStore(): Promise<PersistedStore> {
+  await connectDb();
+  const cols = getCollections();
+
+  await Promise.all([
+    cols.users.deleteMany({}),
+    cols.requests.deleteMany({}),
+    cols.policies.deleteMany({}),
+    cols.auditLogs.deleteMany({}),
+    cols.notifications.deleteMany({}),
+    cols.budgets.deleteMany({}),
+    cols.vendors.deleteMany({}),
+    cols.settings.deleteMany({}),
+  ]);
+
+  await seedEmptyCollections();
+  return loadStore();
 }
 
-export function resetStore(): PersistedStore {
-  const fresh = createSeedStore();
-  saveStore(fresh);
-  return fresh;
+export async function findUserForLogin(
+  email: string,
+  roleKey: 'employee' | 'approver' | 'admin'
+): Promise<UserDocument | null> {
+  await connectDb();
+  await seedEmptyCollections();
+  const cols = getCollections();
+  const normalized = email.trim().toLowerCase();
+  const users = await cols.users.find({ roleKey }).toArray();
+  const matched = users.find((u) => u.email.toLowerCase() === normalized);
+  return matched ? stripMongoId(matched) : null;
 }
 
 export function buildStatePayload(store: PersistedStore): AppStatePayload {

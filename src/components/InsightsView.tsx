@@ -23,6 +23,7 @@ import type {
   WorkflowRequest,
 } from '../shared/types';
 import { replayPolicyThresholds } from '../shared/workflowEngine';
+import { runShadowSimulation } from '../shared/shadowSimulation';
 import { animateEntrance, prefersReducedMotion } from './motion';
 
 interface InsightsViewProps {
@@ -103,7 +104,7 @@ export function InsightsView({
   const comparisonData = [
     { name: 'Legacy Baseline', hours: metrics.avgBaselineHours, fill: '#8A8A8A' },
     {
-      name: 'Current FlowLedger',
+      name: 'Current KaryaSetu',
       hours: metrics.avgActualHours,
       fill: '#0078D4',
     },
@@ -173,7 +174,7 @@ export function InsightsView({
               Before vs. After Approval Cycle Time
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Compares manual email-chain baseline against FlowLedger execution times across {metrics.totalRequests} requests.
+              Compares manual email-chain baseline against KaryaSetu execution times across {metrics.totalRequests} requests.
             </p>
           </div>
 
@@ -516,6 +517,90 @@ export function InsightsView({
               </div>
             ))}
           </div>
+        </div>
+      </section>
+
+      {/* Predicted vs. Actual Wait Time */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5">
+        <div className="mb-3">
+          <h2 className="text-base font-semibold text-slate-900">
+            Predicted vs. Actual Wait Time
+          </h2>
+          <p className="text-xs text-slate-500">
+            How closely pre-flight estimates matched real approval wait times
+          </p>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[540px] text-left text-xs">
+            <thead className="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              <tr>
+                <th className="py-2.5 pr-4">Request</th>
+                <th className="py-2.5 pr-4">Step</th>
+                <th className="py-2.5 pr-4 text-right">Predicted</th>
+                <th className="py-2.5 pr-4 text-right">Actual</th>
+                <th className="py-2.5 text-right">Result</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {requests
+                .slice(0, 5)
+                .flatMap((req) => {
+                  const sim =
+                    req.shadowSimulation ??
+                    runShadowSimulation(
+                      req.extracted,
+                      req.steps,
+                      policies,
+                      vendors,
+                      approvers
+                    );
+                  const predMap = new Map(
+                    sim.stepPredictions.map((p) => [p.stepId, p.predictedWaitHours])
+                  );
+                  return req.steps
+                    .filter((s) => s.type === 'human_approval' && s.status !== 'skipped_fasttrack')
+                    .slice(0, 1)
+                    .map((step) => {
+                      const predicted =
+                        step.predictedWaitHours ?? predMap.get(step.id) ?? step.slaHours;
+                      const actual = step.actualHoursSpent;
+                      const diff = Math.round((actual - predicted) * 10) / 10;
+                      const label =
+                        diff > 2 ? 'Slower' : diff < -2 ? 'Faster' : 'On track';
+                      return (
+                        <tr key={`${req.id}-${step.id}`} className="text-slate-700">
+                          <td className="py-2.5 pr-4 font-mono font-semibold text-slate-900">
+                            {req.code}
+                          </td>
+                          <td className="py-2.5 pr-4 font-medium text-slate-900">
+                            {step.title}
+                          </td>
+                          <td className="py-2.5 pr-4 text-right font-mono tabular-nums">
+                            {predicted}h
+                          </td>
+                          <td className="py-2.5 pr-4 text-right font-mono tabular-nums">
+                            {actual}h
+                          </td>
+                          <td className="py-2.5 text-right">
+                            <span
+                              className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                diff > 2
+                                  ? 'bg-red-50 text-red-700'
+                                  : diff < -2
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-slate-100 text-slate-700'
+                              }`}
+                            >
+                              {label}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    });
+                })}
+            </tbody>
+          </table>
         </div>
       </section>
     </div>
