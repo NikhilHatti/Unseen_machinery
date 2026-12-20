@@ -14,6 +14,7 @@ export interface UserDocument {
   roleKey: 'employee' | 'approver' | 'admin';
   name: string;
   email: string;
+  phone?: string;
   roleTitle: string;
   department: string;
   // Approver-specific fields (present when roleKey === 'approver')

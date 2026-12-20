@@ -124,6 +124,7 @@ function toApproverProfiles(users: UserDocument[]): ApproverProfile[] {
       roleTitle: u.roleTitle,
       department: u.department,
       email: u.email,
+      phone: u.phone,
       backupApproverId: u.backupApproverId ?? null,
       available: u.available ?? true,
       unavailableReason: u.unavailableReason,
@@ -233,6 +234,7 @@ export async function saveStore(store: PersistedStore): Promise<void> {
     if (!matched) return u;
     return {
       ...u,
+      phone: matched.phone ?? u.phone,
       available: matched.available,
       unavailableReason: matched.unavailableReason,
       backupApproverId: matched.backupApproverId,

@@ -360,6 +360,24 @@ function AppContent() {
     }
   };
 
+  const handleUpdateApproverPhone = async (approverId: string, phone: string) => {
+    const res = await fetch(`/api/approvers/${encodeURIComponent(approverId)}/phone`, {
+      method: 'PATCH',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ phone }),
+    });
+    const payload = await res.json();
+    if (!res.ok) {
+      throw new Error(payload.error || 'Could not update phone number.');
+    }
+    setState(payload.state as AppStatePayload);
+    showToast(
+      phone.trim()
+        ? `SMS/WhatsApp alert phone updated to ${phone.trim()}.`
+        : 'Alert phone cleared; offline simulation will be used.'
+    );
+  };
+
   const handleDelegateWorkload = async (
     approverId: string,
     backupApproverId: string,
@@ -754,6 +772,7 @@ function AppContent() {
               autoRedactContact={state.autoRedactContact}
               activeRole={activeRole}
               onToggleAvailability={handleToggleAvailability}
+              onUpdatePhone={handleUpdateApproverPhone}
               onDelegateWorkload={handleDelegateWorkload}
               onUpdatePolicy={handleUpdatePolicy}
               onAddVendor={handleAddVendor}

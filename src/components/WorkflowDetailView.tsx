@@ -676,6 +676,17 @@ export function WorkflowDetailView({
                         )}
                       </div>
 
+                      {step.overdueAlertSentAt && !step.escalatedAt && (
+                        <div className="rounded-lg border border-red-200 bg-red-50/70 px-3 py-2 text-xs text-red-900">
+                          <span className="font-semibold">Overdue Alert Sent (SMS / WhatsApp):</span>{' '}
+                          Notified <strong>{step.activeApproverName}</strong> at{' '}
+                          {formatTimestamp(step.overdueAlertSentAt)}
+                          {step.escalateAfterAt
+                            ? ` — escalating to ${step.backupApproverName || 'backup approver'} after ${formatTimestamp(step.escalateAfterAt)} if no reply.`
+                            : '.'}
+                        </div>
+                      )}
+
                       {step.status === 'escalated_backup' && (
                         <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900">
                           <span className="font-semibold">Escalated to Backup:</span>{' '}

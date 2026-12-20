@@ -83,6 +83,7 @@ export interface ApproverProfile {
   roleTitle: string;
   department: string;
   email: string;
+  phone?: string;
   backupApproverId: string | null;
   available: boolean;
   unavailableReason?: string;
@@ -179,6 +180,8 @@ export interface WorkflowStep {
   startedAt?: string;
   dueAt?: string;
   reminderSentAt?: string;
+  overdueAlertSentAt?: string;
+  escalateAfterAt?: string;
   escalatedAt?: string;
   escalatedFromApproverName?: string;
   escalationReason?: string;
@@ -195,7 +198,7 @@ export interface NotificationRecord {
   requestId: string;
   recipientEmail: string;
   recipientName: string;
-  channel: 'in_app' | 'email_sim' | 'slack_sim';
+  channel: 'in_app' | 'email_sim' | 'slack_sim' | 'sms' | 'whatsapp' | 'sms_sim' | 'whatsapp_sim';
   subject: string;
   message: string;
   sentAt: string;

@@ -5,7 +5,13 @@ import fs from 'fs';
 import crypto from 'crypto';
 
 dotenv.config();
-if (!process.env.GEMINI_API_KEY || !process.env.WHISPER_BIN) {
+if (
+  !process.env.GEMINI_API_KEY ||
+  !process.env.WHISPER_BIN ||
+  !process.env.SLA_GRACE_MINUTES ||
+  !process.env.ALERT_CHANNEL ||
+  (!process.env.TWILIO_ACCOUNT_SID && !process.env.FAST2SMS_API_KEY)
+) {
   dotenv.config({ path: path.resolve(process.cwd(), '../.env') });
 }
 if (!process.env.GEMINI_API_KEY) {
@@ -15,6 +21,7 @@ import { createServer as createViteServer } from 'vite';
 import { extractRequestWithGemini } from './server/gemini';
 import { buildStatePayload, findUserForLogin, loadStore, resetStore, saveStore } from './server/store';
 import { connectDb } from './server/db';
+import { sendPhoneAlert } from './server/messaging';
 import { transcribeWithWhisperCpp } from './server/whisper';
 import {
   applyBottleneckFix,
@@ -901,6 +908,49 @@ async function startServer() {
     }
   });
 
+  app.patch('/api/approvers/:id/phone', async (req: Request, res: Response) => {
+    try {
+      if (!requireAdmin(req, res)) return;
+      const approverId = req.params.id;
+      const rawPhone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+      const digitsOnly = rawPhone.replace(/\D/g, '');
+      if (rawPhone && (digitsOnly.length < 7 || digitsOnly.length > 15)) {
+        res.status(400).json({ error: 'Enter a valid phone number (7–15 digits, e.g. +919876543210).' });
+        return;
+      }
+
+      const store = await loadStore();
+      const approver = store.approvers.find((a) => a.id === approverId);
+      if (!approver) {
+        res.status(404).json({ error: 'Approver not found.' });
+        return;
+      }
+
+      approver.phone = rawPhone || undefined;
+      const nowIso = new Date().toISOString();
+      store.auditLogs.unshift({
+        id: `aud-${Date.now()}-phone`,
+        requestId: 'system',
+        requestTitle: 'Approver Alert Phone Updated',
+        timestamp: nowIso,
+        action: 'availability_changed',
+        actorName: getAuthSession(req)?.name || 'Admin',
+        actorRole: 'Admin',
+        department: approver.department,
+        stageTitle: 'SMS / WhatsApp Escalation Alerts',
+        policyId: 'POL-DEL-06',
+        explanation: approver.phone
+          ? `Alert phone for ${approver.name} set to ${approver.phone} for overdue SLA escalation alerts.`
+          : `Alert phone cleared for ${approver.name}; overdue alerts will use offline simulation.`,
+      });
+
+      await saveStore(store);
+      res.json({ approver, state: buildStatePayload(store) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to update phone number.' });
+    }
+  });
+
   app.patch('/api/policies/:id', async (req: Request, res: Response) => {
     try {
       if (!requireAdmin(req, res)) return;
@@ -1345,12 +1395,40 @@ async function startServer() {
   const runSlaCheck = async () => {
     try {
       const store = await loadStore();
+      const parsedGrace = Number(process.env.SLA_GRACE_MINUTES);
+      const graceMinutes = Number.isFinite(parsedGrace) && parsedGrace >= 0 ? parsedGrace : 30;
       const result = evaluateSlaDeadlines(
         store.requests,
         store.approvers,
-        new Date().toISOString()
+        new Date().toISOString(),
+        graceMinutes
       );
       if (result.changedCount > 0) {
+        for (const ntf of result.notifications) {
+          if (ntf.channel === 'whatsapp_sim' || ntf.channel === 'sms_sim') {
+            const recipient = store.approvers.find(
+              (a) =>
+                a.email.toLowerCase() === ntf.recipientEmail.toLowerCase() ||
+                a.name.toLowerCase() === ntf.recipientName.toLowerCase()
+            );
+            const delivery = await sendPhoneAlert({
+              toPhone: recipient?.phone,
+              recipientName: ntf.recipientName,
+              message: ntf.message,
+            });
+            ntf.channel = delivery.channel;
+            const matchingAudit = result.auditEntries.find(
+              (a) =>
+                a.requestId === ntf.requestId &&
+                (a.actorRole === 'Overdue Phone Alert' ||
+                  (a.actorRole === 'Automatic Escalation' &&
+                    a.explanation.includes(ntf.recipientName)))
+            );
+            if (matchingAudit && delivery.detail) {
+              matchingAudit.explanation = `${matchingAudit.explanation} [${delivery.detail}]`;
+            }
+          }
+        }
         if (result.auditEntries.length > 0) {
           store.auditLogs.unshift(...result.auditEntries);
         }

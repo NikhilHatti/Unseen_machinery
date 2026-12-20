@@ -357,7 +357,7 @@ test('ruleBasedParseRequest handles natural-language smart request detection off
   assert.equal(monitors.priority, 'high');
 });
 
-test('evaluateSlaDeadlines sends pre-deadline reminder at 75% and auto-escalates after SLA without duplicates', () => {
+test('evaluateSlaDeadlines sends reminder at 75%, overdue SMS/WhatsApp alert at SLA, then auto-escalates after grace period', () => {
   const req = structuredClone(SEED_REQUESTS[0]);
   const waiting = req.steps.find((s) => s.status === 'waiting_human');
   assert.ok(waiting);
@@ -369,6 +369,8 @@ test('evaluateSlaDeadlines sends pre-deadline reminder at 75% and auto-escalates
   waiting.usedBackup = false;
   waiting.escalatedAt = undefined;
   waiting.reminderSentAt = undefined;
+  waiting.overdueAlertSentAt = undefined;
+  waiting.escalateAfterAt = undefined;
   waiting.activeApproverId = 'apr-kavita';
   waiting.activeApproverName = 'Kavita Rao';
   waiting.primaryApproverId = 'apr-kavita';
@@ -378,30 +380,47 @@ test('evaluateSlaDeadlines sends pre-deadline reminder at 75% and auto-escalates
 
   // At 3h (75% of 4h): reminder sent
   const at3h = new Date(start.getTime() + 3 * 3_600_000).toISOString();
-  const remRes1 = evaluateSlaDeadlines([req], SEED_APPROVERS, at3h);
+  const remRes1 = evaluateSlaDeadlines([req], SEED_APPROVERS, at3h, 30);
   assert.equal(remRes1.changedCount, 1);
   assert.equal(remRes1.notifications.length, 1);
   assert.ok(waiting.reminderSentAt);
 
   // At 3.5h: no duplicate reminder
   const at35h = new Date(start.getTime() + 3.5 * 3_600_000).toISOString();
-  const remRes2 = evaluateSlaDeadlines([req], SEED_APPROVERS, at35h);
+  const remRes2 = evaluateSlaDeadlines([req], SEED_APPROVERS, at35h, 30);
   assert.equal(remRes2.changedCount, 0);
 
-  // At 4.1h: auto-escalated to backup approver
+  // At 4.1h (past SLA, within 30m grace): urgent SMS/WhatsApp alert sent, NOT escalated yet
   const at41h = new Date(start.getTime() + 4.1 * 3_600_000).toISOString();
-  const escRes1 = evaluateSlaDeadlines([req], SEED_APPROVERS, at41h);
+  const alertRes1 = evaluateSlaDeadlines([req], SEED_APPROVERS, at41h, 30);
+  assert.equal(alertRes1.changedCount, 1);
+  assert.equal(alertRes1.notifications.length, 1);
+  assert.equal(alertRes1.notifications[0].channel, 'whatsapp_sim');
+  assert.ok(waiting.overdueAlertSentAt);
+  assert.ok(waiting.escalateAfterAt);
+  assert.equal(waiting.status, 'waiting_human');
+  assert.equal(waiting.activeApproverId, 'apr-kavita');
+
+  // At 4.2h: still in grace period, no duplicate alert or early escalation
+  const at42h = new Date(start.getTime() + 4.2 * 3_600_000).toISOString();
+  const alertRes2 = evaluateSlaDeadlines([req], SEED_APPROVERS, at42h, 30);
+  assert.equal(alertRes2.changedCount, 0);
+
+  // At 4.6h (after 30m grace period): auto-escalated to backup approver
+  const at46h = new Date(start.getTime() + 4.6 * 3_600_000).toISOString();
+  const escRes1 = evaluateSlaDeadlines([req], SEED_APPROVERS, at46h, 30);
   assert.equal(escRes1.changedCount, 1);
   assert.equal(waiting.status, 'escalated_backup');
   assert.equal(waiting.activeApproverId, 'apr-rohan');
   assert.equal(waiting.activeApproverName, 'Rohan Joshi');
   assert.equal(waiting.escalatedFromApproverName, 'Kavita Rao');
   assert.equal(escRes1.notifications.length, 2); // backup + requester
+  assert.equal(escRes1.notifications[0].channel, 'whatsapp_sim');
   assert.equal(escRes1.auditEntries[0].action, 'backup_escalated');
 
   // At 5h: no duplicate escalation
   const at5h = new Date(start.getTime() + 5 * 3_600_000).toISOString();
-  const escRes2 = evaluateSlaDeadlines([req], SEED_APPROVERS, at5h);
+  const escRes2 = evaluateSlaDeadlines([req], SEED_APPROVERS, at5h, 30);
   assert.equal(escRes2.changedCount, 0);
 
   // Backup approver can approve the escalated step

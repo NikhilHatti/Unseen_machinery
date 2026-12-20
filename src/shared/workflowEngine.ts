@@ -917,6 +917,8 @@ export function applyWorkflowAction(
         ? new Date(Date.parse(nowIso) + currentStep.slaHours * 3_600_000).toISOString()
         : undefined;
     currentStep.reminderSentAt = undefined;
+    currentStep.overdueAlertSentAt = undefined;
+    currentStep.escalateAfterAt = undefined;
     currentStep.decisionNote = `Requestor replied: ${note.trim() || 'Additional details attached.'}`;
     req.status = 'in_review';
     req.pendingQuestion = undefined;
@@ -1490,13 +1492,15 @@ export function findEligibleEscalationTarget(
 export function evaluateSlaDeadlines(
   requests: WorkflowRequest[],
   approvers: ApproverProfile[],
-  nowIso: string = new Date().toISOString()
+  nowIso: string = new Date().toISOString(),
+  graceMinutes: number = 30
 ): {
   changedCount: number;
   auditEntries: AuditLogEntry[];
   notifications: NotificationRecord[];
 } {
   const nowMs = Date.parse(nowIso);
+  const safeGraceMs = Math.max(0, graceMinutes) * 60_000;
   const auditEntries: AuditLogEntry[] = [];
   const notifications: NotificationRecord[] = [];
   let changedCount = 0;
@@ -1568,13 +1572,63 @@ export function evaluateSlaDeadlines(
         });
       }
 
-      // 2. Automatic escalation when deadline expires (prevent duplicate escalations)
-      if (nowMs >= dueMs && !step.escalatedAt && !step.usedBackup) {
+      // 2. Time limit reached — FIRST send urgent SMS/WhatsApp "Out of Time" alert to current approver
+      if (nowMs >= dueMs && !step.overdueAlertSentAt && !step.escalatedAt && !step.usedBackup) {
+        step.overdueAlertSentAt = nowIso;
+        step.escalateAfterAt = new Date(nowMs + safeGraceMs).toISOString();
+        step.actualHoursSpent = Number(Math.max(step.actualHoursSpent, elapsedHours).toFixed(1));
+        req.updatedAt = nowIso;
+        changedCount += 1;
+
+        const activeApprover = approvers.find((a) => a.id === step.activeApproverId);
+        const graceLabel =
+          graceMinutes > 0 ? `Please respond within ${graceMinutes} min before auto-escalation.` : 'Auto-escalation queued.';
+        notifications.push({
+          id: `ntf-${Date.now()}-${Math.floor(Math.random() * 10000)}-${notifications.length}`,
+          requestId: req.id,
+          recipientEmail: activeApprover?.email || 'ops@example.com',
+          recipientName: step.activeApproverName || 'Approver',
+          channel: 'whatsapp_sim',
+          subject: `OUT OF TIME: ${req.code} approval overdue`,
+          message: `KaryaSetu Alert: You are out of time to approve ${req.code} ("${req.extracted.title}"). ${graceLabel}`,
+          sentAt: nowIso,
+          kind: 'escalation',
+        });
+        auditEntries.push({
+          id: `aud-${Date.now()}-${Math.floor(Math.random() * 10000)}-${auditEntries.length}`,
+          requestId: req.id,
+          requestTitle: req.extracted.title,
+          timestamp: nowIso,
+          action: 'policy_evaluated',
+          actorName: 'SLA Monitor',
+          actorRole: 'Overdue Phone Alert',
+          department: step.department,
+          stageTitle: step.title,
+          policyId: 'POL-DEL-06',
+          explanation: `SLA deadline reached for ${step.activeApproverName || 'Approver'}. Urgent SMS/WhatsApp alert sent (${graceMinutes} min grace period before backup escalation).`,
+          durationHours: step.actualHoursSpent,
+        });
+
+        // If graceMinutes is 0, fall straight through to escalation
+        if (safeGraceMs > 0) {
+          continue;
+        }
+      }
+
+      // 3. Grace period passed with no response — escalate to second (backup) approver
+      const escalateAtMs = step.escalateAfterAt ? Date.parse(step.escalateAfterAt) : dueMs;
+      if (
+        nowMs >= dueMs &&
+        nowMs >= escalateAtMs &&
+        step.overdueAlertSentAt &&
+        !step.escalatedAt &&
+        !step.usedBackup
+      ) {
         const target = findEligibleEscalationTarget(step, approvers);
         if (!target) continue;
 
         const originalApprover = step.activeApproverName || step.primaryApproverName || 'Primary Approver';
-        const reason = `No decision within ${step.slaHours}h SLA deadline; automatically escalated to ${target.name}.`;
+        const reason = `No response after ${step.slaHours}h SLA and ${graceMinutes} min grace alert; automatically forwarded to ${target.name}.`;
 
         step.escalatedFromApproverName = originalApprover;
         step.activeApproverId = target.id;
@@ -1597,9 +1651,9 @@ export function evaluateSlaDeadlines(
             requestId: req.id,
             recipientEmail: target.email,
             recipientName: target.name,
-            channel: 'email_sim',
+            channel: 'whatsapp_sim',
             subject: `Escalated to You: ${req.code} (${step.title})`,
-            message: `${req.extracted.title} was escalated from ${originalApprover} after exceeding the ${step.slaHours}h SLA.`,
+            message: `KaryaSetu Escalation: ${req.code} ("${req.extracted.title}") was forwarded from ${originalApprover} after no response to the overdue alert.`,
             sentAt: nowIso,
             kind: 'escalation',
           },
@@ -1610,7 +1664,7 @@ export function evaluateSlaDeadlines(
             recipientName: req.extracted.requestorName,
             channel: 'email_sim',
             subject: `Update: ${req.code} escalated to ${target.name}`,
-            message: `Your request at ${step.title} exceeded its ${step.slaHours}h deadline with ${originalApprover} and was automatically forwarded to ${target.name}.`,
+            message: `Your request at ${step.title} received no response from ${originalApprover} after the overdue alert and was forwarded to ${target.name}.`,
             sentAt: nowIso,
             kind: 'escalation',
           }

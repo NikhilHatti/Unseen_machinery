@@ -33,6 +33,7 @@ interface PoliciesTeamViewProps {
   autoRedactContact: boolean;
   activeRole: ActiveRoleContext;
   onToggleAvailability: (approverId: string, available: boolean) => Promise<void>;
+  onUpdatePhone?: (approverId: string, phone: string) => Promise<void>;
   onDelegateWorkload?: (
     approverId: string,
     backupApproverId: string,
@@ -61,6 +62,7 @@ export function PoliciesTeamView({
   autoRedactContact,
   activeRole,
   onToggleAvailability,
+  onUpdatePhone,
   onDelegateWorkload,
   onUpdatePolicy,
   onAddVendor,
@@ -68,6 +70,10 @@ export function PoliciesTeamView({
   onTogglePrivacy,
 }: PoliciesTeamViewProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [editingPhoneId, setEditingPhoneId] = useState<string | null>(null);
+  const [draftPhone, setDraftPhone] = useState('');
+  const [phoneSavingId, setPhoneSavingId] = useState<string | null>(null);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
   const [delegateBusyId, setDelegateBusyId] = useState<string | null>(null);
   const [queueThreshold, setQueueThreshold] = useState<number>(3);
   const [workloadError, setWorkloadError] = useState<string | null>(null);
@@ -138,6 +144,32 @@ export function PoliciesTeamView({
       await onToggleAvailability(approver.id, !approver.available);
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const startPhoneEdit = (approver: ApproverProfile) => {
+    setPhoneError(null);
+    setEditingPhoneId(approver.id);
+    setDraftPhone(approver.phone ?? '');
+  };
+
+  const savePhoneEdit = async (approver: ApproverProfile) => {
+    if (!onUpdatePhone) return;
+    const trimmed = draftPhone.trim();
+    const digits = trimmed.replace(/\D/g, '');
+    if (trimmed && (digits.length < 7 || digits.length > 15)) {
+      setPhoneError('Enter 7–15 digits (e.g. +919876543210).');
+      return;
+    }
+    setPhoneError(null);
+    setPhoneSavingId(approver.id);
+    try {
+      await onUpdatePhone(approver.id, trimmed);
+      setEditingPhoneId(null);
+    } catch (err) {
+      setPhoneError(err instanceof Error ? err.message : 'Unable to save phone.');
+    } finally {
+      setPhoneSavingId(null);
     }
   };
 
@@ -334,6 +366,56 @@ export function PoliciesTeamView({
                     <td className="px-5 py-3.5 whitespace-nowrap">
                       <div className="font-semibold text-slate-900">{apr.name}</div>
                       <div className="font-mono text-[11px] text-slate-500">{apr.email}</div>
+                      {editingPhoneId === apr.id ? (
+                        <div className="mt-1.5 flex flex-col gap-1">
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="tel"
+                              value={draftPhone}
+                              onChange={(e) => setDraftPhone(e.target.value)}
+                              placeholder="+919876543210"
+                              aria-label={`Alert phone for ${apr.name}`}
+                              className="w-36 rounded border border-slate-300 bg-white px-2 py-0.5 font-mono text-[11px] text-slate-800 focus:border-blue-700 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              disabled={phoneSavingId === apr.id}
+                              onClick={() => savePhoneEdit(apr)}
+                              className="rounded bg-blue-700 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+                            >
+                              {phoneSavingId === apr.id ? '...' : 'Save'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingPhoneId(null);
+                                setPhoneError(null);
+                              }}
+                              className="rounded border border-slate-300 px-1.5 py-0.5 text-[10px] text-slate-600 hover:bg-slate-50"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                          {phoneError && (
+                            <span role="alert" className="text-[10px] text-red-700">
+                              {phoneError}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-slate-500">
+                          <span>{apr.phone ? `SMS/WA: ${apr.phone}` : 'No alert phone'}</span>
+                          {canEditPolicies && onUpdatePhone && (
+                            <button
+                              type="button"
+                              onClick={() => startPhoneEdit(apr)}
+                              className="font-sans text-[10px] font-semibold text-blue-700 hover:underline"
+                            >
+                              {apr.phone ? 'Edit' : 'Add'}
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3.5 text-slate-700 whitespace-nowrap">
                       {apr.roleTitle} · {apr.department}
