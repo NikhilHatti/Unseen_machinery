@@ -27,8 +27,29 @@ export interface AuthenticatedUser {
   email: string;
   name: string;
   roleTitle: string;
+  department: string;
   demoMode?: boolean;
 }
+
+const ROLE_DEPARTMENTS: Record<LoginRoleKey, Array<{ department: string; email: string }>> = {
+  employee: [
+    { department: 'Engineering', email: 'rohan.desai@meridian.in' },
+    { department: 'Operations', email: 'imran.shaikh@meridian.in' },
+    { department: 'Admin', email: 'kiran.patil@meridian.in' },
+    { department: 'Procurement', email: 'divya.bhat@meridian.in' },
+    { department: 'IT', email: 'zoya.singh@meridian.in' },
+  ],
+  approver: [
+    { department: 'Finance', email: 'lakshmi.iyer@meridian.in' },
+    { department: 'Engineering', email: 'shweta.pawar@meridian.in' },
+    { department: 'Operations', email: 'suresh.hegde@meridian.in' },
+    { department: 'Admin', email: 'anita.joshi@meridian.in' },
+    { department: 'IT', email: 'priya.nair@meridian.in' },
+    { department: 'Procurement', email: 'manjunath.gowda@meridian.in' },
+    { department: 'HR', email: 'farhan.khan@meridian.in' },
+  ],
+  admin: [{ department: 'Management', email: 'arjun.mehta@meridian.in' }],
+};
 
 interface RoleConfig {
   key: LoginRoleKey;
@@ -151,6 +172,7 @@ export interface LoginViewProps {
 
 export function LoginView({ approvers, onAuthenticated }: LoginViewProps) {
   const [selectedRole, setSelectedRole] = useState<LoginRoleKey>('employee');
+  const [selectedDepartment, setSelectedDepartment] = useState<string>('Engineering');
   const [email, setEmail] = useState('rohan.desai@meridian.in');
   const [emailTouched, setEmailTouched] = useState(false);
   const [password, setPassword] = useState('');
@@ -174,17 +196,34 @@ export function LoginView({ approvers, onAuthenticated }: LoginViewProps) {
   const activeRoleConfig =
     ROLE_CONFIGS.find((r) => r.key === selectedRole) ?? ROLE_CONFIGS[0];
 
-  const demoEmailForRole = (role: LoginRoleKey) =>
-    role === 'approver'
-      ? firstApproverEmail
-      : ROLE_CONFIGS.find((r) => r.key === role)?.defaultEmail ?? '';
+  const roleDepartments = ROLE_DEPARTMENTS[selectedRole];
+
+  const demoEmailForRole = (role: LoginRoleKey, dept?: string) => {
+    const list = ROLE_DEPARTMENTS[role];
+    if (dept) {
+      const match = list.find((d) => d.department === dept);
+      if (match) return match.email;
+    }
+    if (role === 'approver' && !dept) return firstApproverEmail;
+    return list[0]?.email ?? '';
+  };
 
   const handleRoleSelect = (roleKey: LoginRoleKey) => {
+    const nextDept = ROLE_DEPARTMENTS[roleKey][0]?.department ?? 'Management';
     setSelectedRole(roleKey);
+    setSelectedDepartment(nextDept);
     setError(null);
     setFieldErrors({});
     if (!emailTouched) {
-      setEmail(demoEmailForRole(roleKey));
+      setEmail(demoEmailForRole(roleKey, nextDept));
+    }
+  };
+
+  const handleDepartmentChange = (nextDept: string) => {
+    setSelectedDepartment(nextDept);
+    setError(null);
+    if (!emailTouched) {
+      setEmail(demoEmailForRole(selectedRole, nextDept));
     }
   };
 
@@ -224,6 +263,7 @@ export function LoginView({ approvers, onAuthenticated }: LoginViewProps) {
           email: trimmedEmail,
           password: trimmedPassword,
           role: selectedRole,
+          department: selectedDepartment,
           demoMode,
         }),
       });
@@ -337,6 +377,27 @@ export function LoginView({ approvers, onAuthenticated }: LoginViewProps) {
             <form onSubmit={handleSubmit} className="mt-6 space-y-5" noValidate>
               <div>
                 <label
+                  htmlFor="login-department"
+                  className="mb-1.5 block text-xs font-semibold text-slate-700"
+                >
+                  Department
+                </label>
+                <select
+                  id="login-department"
+                  value={selectedDepartment}
+                  onChange={(e) => handleDepartmentChange(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-white/85 px-3.5 py-3 text-sm font-medium text-slate-900 backdrop-blur-sm transition-colors focus:border-blue-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+                >
+                  {roleDepartments.map((item) => (
+                    <option key={item.department} value={item.department}>
+                      {item.department}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
                   htmlFor="login-email"
                   className="mb-1.5 block text-xs font-semibold text-slate-700"
                 >
@@ -357,7 +418,7 @@ export function LoginView({ approvers, onAuthenticated }: LoginViewProps) {
                       }
                       if (error) setError(null);
                     }}
-                    placeholder={demoEmailForRole(selectedRole)}
+                    placeholder={demoEmailForRole(selectedRole, selectedDepartment)}
                     aria-invalid={Boolean(fieldErrors.email)}
                     className={`w-full rounded-xl border bg-white/85 py-3 pl-10 pr-3.5 text-sm text-slate-900 placeholder:text-slate-400 backdrop-blur-sm transition-colors focus:bg-white focus:outline-none focus:ring-2 ${
                       fieldErrors.email
@@ -461,13 +522,13 @@ export function LoginView({ approvers, onAuthenticated }: LoginViewProps) {
                   <button
                     type="button"
                     onClick={() => {
-                      setEmail(demoEmailForRole(selectedRole));
+                      setEmail(demoEmailForRole(selectedRole, selectedDepartment));
                       setEmailTouched(false);
                       setError(null);
                     }}
                     className="font-mono font-medium text-slate-900 underline decoration-slate-300 underline-offset-2 hover:text-blue-700"
                   >
-                    {demoEmailForRole(selectedRole)}
+                    {demoEmailForRole(selectedRole, selectedDepartment)}
                   </button>
                 </span>
                 <span className="shrink-0 text-slate-400">4+ char pass</span>

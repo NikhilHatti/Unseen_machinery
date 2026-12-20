@@ -59,6 +59,7 @@ export interface ActiveRoleContext {
   actorName: string;
   actorEmail: string;
   roleTitle: string;
+  department?: string;
 }
 
 export interface PolicyRule {

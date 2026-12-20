@@ -248,7 +248,10 @@ export function Sidebar({
           ) : (
             <div className="px-1">
               <p className="text-xs font-semibold text-slate-900">{activeRole.actorName}</p>
-              <p className="text-[11px] text-slate-500">{activeRole.roleTitle}</p>
+              <p className="text-[11px] text-slate-500">
+                {activeRole.roleTitle}
+                {activeRole.department ? ` · ${activeRole.department}` : ''}
+              </p>
             </div>
           )}
 

@@ -48,6 +48,7 @@ const DEFAULT_ROLE: ActiveRoleContext = {
   actorName: 'Arjun Mehta',
   actorEmail: 'arjun.mehta@meridian.in',
   roleTitle: 'Director · Meridian Components',
+  department: 'Management',
 };
 
 const REQUESTOR_ROLE: ActiveRoleContext = {
@@ -57,6 +58,7 @@ const REQUESTOR_ROLE: ActiveRoleContext = {
   actorName: 'Rohan Desai',
   actorEmail: 'rohan.desai@meridian.in',
   roleTitle: 'Engineering Tester',
+  department: 'Engineering',
 };
 
 const AUTH_TOKEN_KEY = 'um_auth_token';
@@ -175,6 +177,7 @@ function AppContent() {
             actorName: authUser.name,
             actorEmail: authUser.email,
             roleTitle: authUser.roleTitle,
+            department: authUser.department,
           }
         : REQUESTOR_ROLE;
     const approverRoles: ActiveRoleContext[] = (state?.approvers ?? []).map((apr) => ({
@@ -184,6 +187,7 @@ function AppContent() {
       actorName: apr.name,
       actorEmail: apr.email,
       roleTitle: apr.roleTitle,
+      department: apr.department,
     }));
     return [DEFAULT_ROLE, effectiveRequestor, ...approverRoles];
   }, [state?.approvers, authUser]);
@@ -575,6 +579,7 @@ function AppContent() {
                 : activeRole.mode === 'approver'
                   ? 'Approver'
                   : 'Admin'}
+              {activeRole.department ? ` · ${activeRole.department}` : ''}
             </span>
             {activeRole.mode !== 'approver' && (
               <button
@@ -701,6 +706,7 @@ function AppContent() {
               vendors={state.vendors}
               approvers={state.approvers}
               requests={state.requests}
+              activeRole={activeRole}
               onSubmitted={handleRequestSubmitted}
             />
           ) : activeSection === 'waiting_room' ? (

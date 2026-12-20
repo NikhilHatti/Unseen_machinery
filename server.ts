@@ -118,6 +118,7 @@ interface AuthSession {
   email: string;
   name: string;
   roleTitle: string;
+  department: string;
   demoMode?: boolean;
 }
 
@@ -141,11 +142,15 @@ function scopeStateForSession(
   if (session.roleKey === 'employee') {
     const emailLower = session.email.toLowerCase();
     const nameLower = session.name.toLowerCase();
-    const myRequests = payload.requests.filter(
-      (r) =>
+    const deptLower = (session.department || '').toLowerCase();
+    const myRequests = payload.requests.filter((r) => {
+      const isMine =
         r.extracted.requestorEmail.toLowerCase() === emailLower ||
-        r.extracted.requestorName.toLowerCase() === nameLower
-    );
+        r.extracted.requestorName.toLowerCase() === nameLower;
+      if (!isMine) return false;
+      if (!deptLower) return true;
+      return r.extracted.department.toLowerCase() === deptLower;
+    });
     const myIds = new Set(myRequests.map((r) => r.id));
     const myNotifications = payload.notifications.filter(
       (n) =>
@@ -162,7 +167,7 @@ function scopeStateForSession(
     };
   }
 
-  // Approver
+  // Approver: strictly scoped to their department's requests or steps routed to their department
   const approverRole = {
     mode: 'approver' as const,
     id: session.roleId,
@@ -170,8 +175,19 @@ function scopeStateForSession(
     actorName: session.name,
     actorEmail: session.email,
     roleTitle: session.roleTitle,
+    department: session.department,
   };
-  const assignedRequests = filterRequestsForRole(payload.requests, approverRole);
+  const deptLower = (session.department || '').toLowerCase();
+  const assignedRequests = filterRequestsForRole(payload.requests, approverRole).filter((r) => {
+    if (!deptLower) return true;
+    const reqInDept = r.extracted.department.toLowerCase() === deptLower;
+    const stepInDept = r.steps.some(
+      (s) =>
+        s.department.toLowerCase() === deptLower &&
+        (s.activeApproverId === session.roleId || s.primaryApproverId === session.roleId)
+    );
+    return reqInDept || stepInDept;
+  });
   const assignedIds = new Set(assignedRequests.map((r) => r.id));
   const emailLower = session.email.toLowerCase();
   return {
@@ -299,6 +315,19 @@ async function startServer() {
       if (session && !session.demoMode && session.roleKey === 'employee') {
         extracted.requestorEmail = session.email;
         extracted.requestorName = session.name;
+        const userDept = session.department?.trim();
+        if (userDept) {
+          if (
+            extracted.department &&
+            extracted.department.toLowerCase() !== userDept.toLowerCase()
+          ) {
+            res.status(403).json({
+              error: `Department restriction: ${session.name} belongs to ${userDept} and can only submit requests for ${userDept} (not ${extracted.department}).`,
+            });
+            return;
+          }
+          extracted.department = userDept;
+        }
       }
       const completeness = evaluateCompleteness(extracted);
       const policyReport = evaluatePolicies(extracted, store.policies, store.budgets, store.vendors);
@@ -341,6 +370,19 @@ async function startServer() {
       if (session && !session.demoMode && session.roleKey === 'employee') {
         extracted.requestorEmail = session.email;
         extracted.requestorName = session.name;
+        const userDept = session.department?.trim();
+        if (userDept) {
+          if (
+            extracted.department &&
+            extracted.department.toLowerCase() !== userDept.toLowerCase()
+          ) {
+            res.status(403).json({
+              error: `Department restriction: ${session.name} belongs to ${userDept} and can only submit requests for ${userDept} (not ${extracted.department}).`,
+            });
+            return;
+          }
+          extracted.department = userDept;
+        }
       }
       const completeness = evaluateCompleteness(extracted);
       const policyReport = evaluatePolicies(extracted, store.policies, store.budgets, store.vendors);
@@ -601,8 +643,19 @@ async function startServer() {
           const waitingStep = target.steps.find(
             (s) => s.status === 'waiting_human' || s.status === 'escalated_backup'
           );
+          const deptLower = (session.department || '').toLowerCase();
+          const inSameDept =
+            !deptLower ||
+            target.extracted.department.toLowerCase() === deptLower ||
+            waitingStep?.department.toLowerCase() === deptLower;
           const isAssigned =
             waitingStep && waitingStep.activeApproverId === session.roleId;
+          if (!inSameDept) {
+            res.status(403).json({
+              error: `Department restriction: ${session.name} belongs to ${session.department} and cannot act on ${target.extracted.department} requests.`,
+            });
+            return;
+          }
           if (!isAssigned) {
             res.status(403).json({ error: 'Only the currently assigned approver can act on this step.' });
             return;
@@ -1184,6 +1237,9 @@ async function startServer() {
         typeof req.body?.password === 'string' ? req.body.password.trim() : '';
       const roleKey = req.body?.role;
 
+      const department =
+        typeof req.body?.department === 'string' ? req.body.department.trim() : '';
+
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         res.status(400).json({ error: 'Please enter a valid work email address.' });
         return;
@@ -1213,6 +1269,18 @@ async function startServer() {
         return;
       }
 
+      if (
+        department &&
+        matchedUser.department &&
+        matchedUser.department.toLowerCase() !== department.toLowerCase() &&
+        !(roleKey === 'admin' && department.toLowerCase() === 'management')
+      ) {
+        res.status(403).json({
+          error: `${matchedUser.name} belongs to the ${matchedUser.department} department, not ${department}.`,
+        });
+        return;
+      }
+
       const demoMode = Boolean(req.body?.demoMode);
       const user: AuthSession = {
         roleId: matchedUser.id,
@@ -1220,6 +1288,7 @@ async function startServer() {
         email: matchedUser.email,
         name: matchedUser.name,
         roleTitle: matchedUser.roleTitle,
+        department: matchedUser.department || 'General',
         demoMode,
       };
 

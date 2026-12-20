@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { SAMPLE_REQUEST_TEMPLATES } from '../shared/seedData';
 import type {
+  ActiveRoleContext,
   ApproverProfile,
   BudgetAccount,
   CompletenessReport,
@@ -55,6 +56,7 @@ interface NewRequestViewProps {
   vendors: VendorRecord[];
   approvers: ApproverProfile[];
   requests?: WorkflowRequest[];
+  activeRole?: ActiveRoleContext;
   onSubmitted: (request: WorkflowRequest) => void;
 }
 
@@ -64,8 +66,13 @@ export function NewRequestView({
   vendors,
   approvers,
   requests = [],
+  activeRole,
   onSubmitted,
 }: NewRequestViewProps) {
+  const lockedDepartment =
+    activeRole && activeRole.mode === 'requestor' && activeRole.department
+      ? activeRole.department
+      : null;
   const { t } = useI18n();
   const [rawText, setRawText] = useState(SAMPLE_REQUEST_TEMPLATES[0].rawText);
   const [sourceChannel, setSourceChannel] = useState<'email_paste' | 'intake_form'>('email_paste');
@@ -166,6 +173,28 @@ export function NewRequestView({
     setIsFastTracked(plan.isFastTracked);
   }, [details, policies, budgets, vendors, approvers]);
 
+  const [departmentMismatchNote, setDepartmentMismatchNote] = useState<string | null>(null);
+
+  const enforceDepartmentOnExtracted = (ext: ExtractedRequestDetails): ExtractedRequestDetails => {
+    if (!lockedDepartment) {
+      setDepartmentMismatchNote(null);
+      return ext;
+    }
+    if (ext.department && ext.department.toLowerCase() !== lockedDepartment.toLowerCase()) {
+      setDepartmentMismatchNote(
+        `You belong to ${lockedDepartment} and can only submit requests for ${lockedDepartment}. Department was adjusted from "${ext.department}" to "${lockedDepartment}".`
+      );
+    } else {
+      setDepartmentMismatchNote(null);
+    }
+    return {
+      ...ext,
+      department: lockedDepartment,
+      requestorName: activeRole?.actorName || ext.requestorName,
+      requestorEmail: activeRole?.actorEmail || ext.requestorEmail,
+    };
+  };
+
   const detectFromText = (textToParse: string) => {
     setAnalysisError(null);
     setSubmitError(null);
@@ -174,7 +203,7 @@ export function NewRequestView({
       return;
     }
 
-    const extracted = ruleBasedParseRequest(textToParse);
+    const extracted = enforceDepartmentOnExtracted(ruleBasedParseRequest(textToParse));
     const comp = evaluateCompleteness(extracted);
     const pol = evaluatePolicies(extracted, policies, budgets, vendors);
     const plan = buildWorkflowPlan(
@@ -289,8 +318,9 @@ export function NewRequestView({
         setAnalysisError(payload.error || 'Failed to analyze request.');
         return;
       }
-      setDetails(payload.extracted);
-      setSmartSignals(detectSmartSignals(rawText, payload.extracted, vendors));
+      const aiExtracted = enforceDepartmentOnExtracted(payload.extracted);
+      setDetails(aiExtracted);
+      setSmartSignals(detectSmartSignals(rawText, aiExtracted, vendors));
       setExtractionMethod(payload.extractionMethod);
       setCompleteness(payload.completeness);
       setPolicyReport(payload.policyReport);
@@ -588,17 +618,34 @@ export function NewRequestView({
                 <div>
                   <label htmlFor="ext-dept" className="mb-1 block text-xs font-medium text-slate-700">
                     {t('field.department')} {missingFieldSet.has('department') && <span className="text-red-700">*</span>}
+                    {lockedDepartment && (
+                      <span className="ml-1.5 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
+                        Locked to {lockedDepartment}
+                      </span>
+                    )}
                   </label>
                   <input
                     id="ext-dept"
                     type="text"
                     value={details.department}
-                    onChange={(e) => updateField('department', e.target.value)}
+                    readOnly={Boolean(lockedDepartment)}
+                    onChange={(e) => {
+                      if (!lockedDepartment) updateField('department', e.target.value);
+                    }}
                     placeholder={t('field.placeholder_department')}
                     className={`w-full rounded-lg border px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none ${
-                      missingFieldSet.has('department') ? 'border-red-400 bg-red-50/40' : 'border-slate-200'
+                      lockedDepartment
+                        ? 'cursor-not-allowed bg-slate-100 border-slate-200 text-slate-700'
+                        : missingFieldSet.has('department')
+                          ? 'border-red-400 bg-red-50/40'
+                          : 'border-slate-200'
                     }`}
                   />
+                  {departmentMismatchNote && (
+                    <p className="mt-1 text-[11px] font-medium text-amber-800">
+                      {departmentMismatchNote}
+                    </p>
+                  )}
                 </div>
 
                 <div>
